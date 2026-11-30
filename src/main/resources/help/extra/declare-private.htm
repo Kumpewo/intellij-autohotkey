@@ -5,8 +5,9 @@
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
 </head>
-<body>
+<body><script>site.init();</script>
 
 <h1>;@declare-private</h1>
 
@@ -41,13 +42,17 @@
 
 <h2 id="Remarks">Remarks</h2>
 <p>The declaration applies to the whole file in which it stands, no matter where it is placed. To declare it once for a whole project, put it into a file named <code>pragmas.ahk</code> and include that file directly where it should apply (see <a href="pragmas.htm#PragmaFile">Pragmas</a>).</p>
-<p>The pragma only changes the color. AutoHotkey does not prevent access from outside, and completion still offers these members.</p>
+<p>The pragma only changes the color. AutoHotkey does not prevent access from outside, and completion still
+offers these members; to leave them out of completion in other files, use
+<a href="declare-hidden.htm">;@declare-hidden</a>.</p>
 <p>Case does not matter. Several patterns and several pragmas add up.</p>
 <p>Mistakes are marked in the comment: "Invalid pattern." and "',' expected.".</p>
+<p>The live template <code>dp</code> inserts <code>;@declare-private _*</code>.</p>
 <p>The platform inspection "Non-ASCII characters" does not report names in AutoHotkey files, so a prefix like <code>§</code> causes no warning.</p>
 
 <h2 id="Related">Related</h2>
-<p><a href="declare-type.htm">;@declare-type</a>, <a href="pragmas.htm">Pragmas</a></p>
+<p><a href="declare-type.htm">;@declare-type</a>, <a href="declare-hidden.htm">;@declare-hidden</a>,
+<a href="pragmas.htm">Pragmas</a></p>
 
 <h2 id="Examples">Examples</h2>
 <div class="ex" id="ExPrefix">

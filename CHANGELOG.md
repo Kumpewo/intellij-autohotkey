@@ -4,6 +4,59 @@
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-11-30
+
+### Added
+
+- After the name of a class (`Box.`, `Gui.`, `this` in a static method, `Module.Box.` in v2.1) completion offers its
+  static fields, properties and methods, those of its base classes, its nested classes and the members of every class
+  object (`Prototype`, `DefineProp` ...); parameter info and *Ctrl+Q* use the same type.
+- `;@declare-type Class.member as Type` and `;@declare-member-type Type` also declare static fields and properties
+  (`Box.INFO.` offers the members of the declared class).
+- `;@declare-own-property [static] Class.Name(parameters)` (or `Class.Name`, `Class.Name[parameters]`, `as Type`)
+  declares a method or property that the script adds at run time, e.g. with `Error.Prototype.DefineProp(...)`:
+  completion, parameter info, *Ctrl+Q* with the doc comment before the pragma, *Ctrl+B* and *Find Usages* know it, also
+  in the scripts that include the file and for derived classes. Live template `dop`.
+- Live template `dp` inserts `;@declare-private _*`.
+- Parameter info for calls of built-in classes: `Gui(`, `Map(`, `Error(` and every derived error class (`ValueError(`,
+  `IndexError(` ...) show the parameters of the constructor, `OSError(` its own ones.
+- `;@declare-hidden Pattern, ...` leaves the functions, classes, global variables and members of a file with matching
+  names (e.g. helpers of a library) out of completion in the files that include it. Live template `dh`.
+
+### Changed
+
+- *Reformat Code* and *Fill Paragraph* treat `<br>` in doc comments as a line break: a line ending with `<br>` is no
+  longer joined with the next one, and a `<br>` inside a line starts a new line (with wrapping on), so the source
+  looks like *Ctrl+Q*. Hard breaks in the texts of tags (`@param` ...) are kept as well.
+- In *Ctrl+Q* a backslash at the end of a line of a doc comment is no longer a line break and is not shown; like two
+  spaces it only keeps the line when formatting. Use `<br>` for a line break.
+- The plugin's help window (manual, pragmas) has the sidebar and toolbar of the AutoHotkey help: tabs Content, Index
+  and Search, back and forward, font size, print, and a dark color scheme.
+
+### Deprecated
+
+- `;@declare-auto-type` catches too many names (`Gui*` also `logGui` of an own class) and is struck out in the editor;
+  it still works. Use `;@declare-type` with the suffix patterns you really use, e.g.
+  `;@declare-type *Gui as Gui, *Button as Gui.Button, *Edit as Gui.Edit`.
+
+### Fixed
+
+- A nested function (a function defined inside a function or method) is known only in the function that encloses it,
+  as in AutoHotkey: completion no longer offers it outside, *Ctrl+B*, parameter info, *Ctrl+Q*, *Find Usages* and
+  *Rename* no longer find it there, and inside it hides a global function of the same name. A function nested in a
+  method is no longer offered after the dot.
+- *Reformat Code* no longer moves a comment on a line of its own inside a continued statement further to the right
+  on every run; such comment lines now stay where they are.
+- The plugin's help window (manual, pragmas) no longer opens tiny in the top right corner of the screen after an
+  update of the plugin, but in a usable size.
+- Two derefs in one line (`s .= a %m%(k) b %m%(v)`) are read as two separate derefs again. Before, *Reformat Code*
+  removed the space before the second one and so changed the meaning (`b%m%` is a dynamic name).
+- *Ctrl+Q* on a member of a declared type (`m.Dump()` with `m` of type `Map`) no longer lists the members of the
+  same name of the base classes (`Object.Dump`) but shows the nearest one, as AutoHotkey calls it; this also applies
+  to own methods that override a method of a base class.
+- Clicking a member declared with `;@declare-own-property` or a field in the list of *Ctrl+Q* no longer leaves the
+  popup at "Fetching documentation".
+
 ## [2.4.0] - 2026-11-28
 
 ### Added

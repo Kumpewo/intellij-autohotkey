@@ -41,10 +41,11 @@ import java.util.Set;
  * Code completion (auto popup, Ctrl+Space) by context:
  * <ul>
  *   <li>directive (token DIRECTIVE_NAME, with "#"): directives.txt</li>
- *   <li>after the dot: methods/properties (methods.txt, properties.txt, plus those of the own classes); if exactly
- *       an outer built-in class is on the left (Gui.), its nested classes first; if the name on the left is
- *       declared with ;@declare-type or @param {Type}, only the members of its classes and their base classes;
- *       never meta members starting with "__" (__New, __Item ...)</li>
+ *   <li>after the dot: methods/properties (methods.txt, properties.txt, plus those of the own classes); if the
+ *       name on the left is declared with ;@declare-type or @param {Type}, only the members of its classes and
+ *       their base classes; if it is a class (Gui., Box.), its nested classes first, then its static members
+ *       including base classes and the members of every class object; never meta members starting with "__"
+ *       (__New, __Item ...)</li>
  *   <li>directly after "Loop": Files/Parse/Read/Reg, plus the free-standing names</li>
  *   <li>free-standing: local variables and parameters of the function (first), built-in variables, classes,
  *       functions, global variables declared with "global" (at the top level or in a function, not plain
@@ -68,6 +69,9 @@ import java.util.Set;
  *   <li>in a doc comment after "@" at the start of a line: the tags, after "@param ": the parameters without
  *       {@code @param} yet (AhkDocTagCompletion)</li>
  * </ul>
+ * Names of own definitions hidden with {@code ;@declare-hidden} in their file are left out in every other file
+ * ({@link AhkTypeDeclarations#hiddenIn}): functions, classes, global variables, members and declared own properties,
+ * also through v2.1 modules; built-in names never.
  * Functions and methods are inserted with "()" (caret in between). Case does not matter; the spelling of the list
  * is inserted. No suggestions in other comments and in other strings.
  * The roles correspond to highlighting (AhkAnnotator.identifierColor).
@@ -340,8 +344,9 @@ public class AhkCompletionContributor extends CompletionContributor {
 
     /**
      * Local variables and parameters of the function (also those shared with enclosing functions), built-in
-     * variables, classes and functions (priority as in highlighting), global variables declared with {@code global}
-     * and own definitions.
+     * variables, classes and functions (priority as in highlighting), the nested functions known at the place
+     * ({@link AhkLocals#visibleNestedFunctions}), global variables declared with {@code global} and own definitions
+     * (without nested functions).
      */
     private static void addFreeStanding(PsiFile file, PsiElement leaf, CompletionResultSet out) {
         Set<String> seen = new HashSet<>();
@@ -356,6 +361,12 @@ public class AhkCompletionContributor extends CompletionContributor {
         addBuiltins(names, "variables", AhkColors.AHK_BUILTIN_VARIABLE, AhkBundle.message("completion.variable"), AllIcons.Nodes.Variable, out);
         addBuiltins(names, "classes", AhkColors.AHK_BUILTIN_CLASS, AhkBundle.message("completion.class"), AllIcons.Nodes.Class, out);
         addBuiltins(names, "functions", AhkColors.AHK_BUILTIN_FUNCTION, AhkBundle.message("completion.function"), AllIcons.Nodes.Function, out);
+        String here = origin(file, file);
+        for (AhkFunc func : AhkLocals.visibleNestedFunctions(leaf)) {
+            String name = ownName(func.getName(), leaf, seen);
+            if (name != null) out.addElement(item(func, name, AhkBundle.message("completion.own.function", here), AllIcons.Nodes.Function)
+                    .withInsertHandler(Tables.PARENS));
+        }
 
         if (AhkModules.isActive(file) && AhkModules.usesModules(file)) {
             addModuleScope(file, leaf, seen, out);
@@ -365,13 +376,17 @@ public class AhkCompletionContributor extends CompletionContributor {
         for (PsiFile source : definitionFiles(file)) {
             String where = origin(source, file);
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(source, AhkFunc.class)) {
-                if (isMethod(func)) continue;
+                if (isMethod(func) || AhkLocals.isNestedFunction(func)
+                        || AhkTypeDeclarations.hiddenIn(source, func.getName(), file)) {
+                    continue;
+                }
                 String name = ownName(func.getName(), leaf, seen);
                 if (name != null) out.addElement(item(func, name, AhkBundle.message("completion.own.function", where), AllIcons.Nodes.Function)
                         .withInsertHandler(Tables.PARENS));
             }
             for (AhkClass cls : PsiTreeUtil.findChildrenOfType(source, AhkClass.class)) {
                 if (PsiTreeUtil.getParentOfType(cls, AhkClass.class) != null) continue;    // nested
+                if (AhkTypeDeclarations.hiddenIn(source, cls.getName(), file)) continue;
                 String name = ownName(cls.getName(), leaf, seen);
                 if (name != null) out.addElement(item(cls, name, AhkBundle.message("completion.own.class", where), AllIcons.Nodes.Class));
             }
@@ -410,6 +425,7 @@ public class AhkCompletionContributor extends CompletionContributor {
             }
         }
         for (PsiElement identifier : identifiers) {
+            if (AhkTypeDeclarations.hiddenIn(identifier.getContainingFile(), identifier.getText(), file)) continue;
             if (skip == null || !PsiTreeUtil.isAncestor(skip, identifier, true)) {
                 addGlobal(identifier, origin(identifier.getContainingFile(), file), leaf, seen, out);
             }
@@ -438,14 +454,16 @@ public class AhkCompletionContributor extends CompletionContributor {
         for (PsiElement definition : AhkModules.definitions(module, source -> {
             List<PsiElement> result = new java.util.ArrayList<>();
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(source, AhkFunc.class)) {
-                if (!isMethod(func)) result.add(func);
+                if (!isMethod(func) && !AhkLocals.isNestedFunction(func)) result.add(func);
             }
             for (AhkClass cls : PsiTreeUtil.findChildrenOfType(source, AhkClass.class)) {
                 if (PsiTreeUtil.getParentOfType(cls, AhkClass.class) == null) result.add(cls);
             }
             return result;
         })) {
-            String name = ownName(((com.intellij.psi.PsiNamedElement) definition).getName(), leaf, seen);
+            String definitionName = ((com.intellij.psi.PsiNamedElement) definition).getName();
+            if (AhkTypeDeclarations.hiddenIn(definition.getContainingFile(), definitionName, file)) continue;
+            String name = ownName(definitionName, leaf, seen);
             if (name == null) continue;
             String where = origin(definition.getContainingFile(), file);
             out.addElement(definition instanceof AhkFunc
@@ -453,6 +471,7 @@ public class AhkCompletionContributor extends CompletionContributor {
                     : item(definition, name, AhkBundle.message("completion.own.class", where), AllIcons.Nodes.Class));
         }
         for (AhkModules.Named named : AhkModules.importedNames(leaf)) {
+            if (isHidden(named, file)) continue;
             String name = ownName(named.name(), leaf, seen);
             if (name != null) out.addElement(moduleItem(named, name));
         }
@@ -479,6 +498,7 @@ public class AhkCompletionContributor extends CompletionContributor {
         PsiElement leaf = PsiTreeUtil.getDeepestLast(memberExpr);
         Set<String> seen = new HashSet<>();
         for (AhkModules.Named named : AhkModules.exportedNames(module, false)) {
+            if (isHidden(named, memberExpr.getContainingFile())) continue;
             String name = ownName(named.name(), leaf, seen);
             if (name != null) out.addElement(moduleItem(named, name));
         }
@@ -535,9 +555,20 @@ public class AhkCompletionContributor extends CompletionContributor {
         }
         Set<String> seen = new HashSet<>();
         for (AhkModules.Named named : AhkModules.exportedNames(module, false)) {
+            if (isHidden(named, leaf.getContainingFile())) continue;
             String name = ownName(named.name(), leaf, seen);
             if (name != null) out.addElement(moduleItem(named, name).withInsertHandler(null));
         }
+    }
+
+    /**
+     * Is the name a module exports or imports hidden in {@code file} with {@code ;@declare-hidden} in the file of its
+     * definition? A module itself is never hidden.
+     */
+    private static boolean isHidden(AhkModules.Named named, PsiFile file) {
+        PsiElement target = named.target();
+        if (target instanceof PsiFile || named.module() != null) return false;
+        return AhkTypeDeclarations.hiddenIn(target.getContainingFile(), named.name(), file);
     }
 
     /** Lookup item for a name a module exports or imports: function (with "()"), class, variable or module. */
@@ -593,23 +624,31 @@ public class AhkCompletionContributor extends CompletionContributor {
      * {@code @param {Type}} of the enclosing function, {@code this} in a class, a member declared with
      * {@code ;@declare-type Class.member}), only the instance members of its classes including base classes instead
      * of all built-in members (type text = class that defines the member); the members of the own classes are then
-     * left out, also for a built-in type.
+     * left out, also for a built-in type. For a class ({@code Box.}, {@code Gui.}, {@code this} in a static method)
+     * its nested classes and static members including base classes, then the members every class object has.
+     * Members declared with {@code ;@declare-own-property} count like members of their class (without a type: all of
+     * the file and its includes).
      */
     private static void addMembers(PsiElement memberExpr, CompletionResultSet out) {
         PsiElement qualifier = memberExpr.getFirstChild();
         AhkNames names = AhkNames.of(memberExpr);
-        if (qualifier != null && qualifier.getNode().getElementType() == AhkTypes.REF_EXPR) {
+        AhkTypeDeclarations.Declared declared = AhkTypeDeclarations.typeOf(qualifier);
+        Set<String> seen = new HashSet<>();
+        PsiFile file = memberExpr.getContainingFile();
+        if (declared != null && declared.classObject()) {
+            for (String name : AhkTypeDeclarations.nestedClasses(file, declared)) {
+                seen.add(key(name));
+                out.addElement(com.intellij.codeInsight.completion.PrioritizedLookupElement.withPriority(
+                        item(name, AhkBundle.message("completion.class"), AllIcons.Nodes.Class, true), 100));
+            }
+        } else if (qualifier != null && qualifier.getNode().getElementType() == AhkTypes.REF_EXPR) {
             for (String name : names.nestedClassesOf(qualifier.getText())) {
                 out.addElement(item(name, AhkBundle.message("completion.class"), AllIcons.Nodes.Class, true));
             }
         }
-        AhkTypeDeclarations.Declared declared = AhkTypeDeclarations.typeOf(qualifier);
-        Set<String> seen = new HashSet<>();
-        PsiFile file = memberExpr.getContainingFile();
         if (declared != null) {
             for (AhkNames.Member member : AhkTypeDeclarations.members(file, declared)) {
-                if (isMetaName(member.name())) continue;
-                seen.add(key(member.name()));
+                if (isMetaName(member.name()) || !seen.add(key(member.name()))) continue;
                 LookupElementBuilder item = item(member.name(), member.owner(),
                         member.method() ? AllIcons.Nodes.Method : AllIcons.Nodes.Property, false);
                 // Order: first the members of the declared class, then one level deeper per base class
@@ -637,33 +676,51 @@ public class AhkCompletionContributor extends CompletionContributor {
             String where = origin(source, file);
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(source, AhkFunc.class)) {
                 if (!isMethod(func)) continue;
-                if (isMetaName(func.getName())) continue;
+                if (isMetaName(func.getName()) || AhkTypeDeclarations.hiddenIn(source, func.getName(), file)) continue;
                 String name = ownName(func.getName(), leaf, seen);
                 if (name != null) out.addElement(item(func, name, AhkBundle.message("completion.own.method", where), AllIcons.Nodes.Method)
                         .withInsertHandler(Tables.PARENS));
             }
             for (AhkClassProperty property : PsiTreeUtil.findChildrenOfType(source, AhkClassProperty.class)) {
                 com.intellij.lang.ASTNode id = property.getNode().findChildByType(AhkTypes.IDENTIFIER);
-                if (id != null && isMetaName(id.getText())) continue;
+                if (id != null && (isMetaName(id.getText())
+                        || AhkTypeDeclarations.hiddenIn(source, id.getText(), file))) {
+                    continue;
+                }
                 String name = ownName(id == null ? null : id.getText(), leaf, seen);
                 if (name != null) out.addElement(item(name, AhkBundle.message("completion.own.property", where), AllIcons.Nodes.Property, false));
             }
             for (AhkClass cls : PsiTreeUtil.findChildrenOfType(source, AhkClass.class)) {
                 for (de.kumpewo.autohotkey.psi.AhkDefinitions.Field field : de.kumpewo.autohotkey.psi.AhkDefinitions.fields(cls)) {
-                    if (isMetaName(field.name())) continue;
+                    if (isMetaName(field.name()) || AhkTypeDeclarations.hiddenIn(source, field.name(), file)) continue;
                     String name = ownName(field.name(), leaf, seen);
                     if (name != null) out.addElement(item(name, AhkBundle.message("completion.own.field", where), AllIcons.Nodes.Field, false));
                 }
+            }
+            for (var property : de.kumpewo.autohotkey.types.AhkDeclaredProperties.inFile(source)) {
+                if (isMetaName(property.name())
+                        || AhkTypeDeclarations.hiddenIn(source, property.name(), file)) {
+                    continue;
+                }
+                String name = ownName(property.name(), leaf, seen);
+                if (name == null) continue;
+                boolean method = property.kind() == de.kumpewo.autohotkey.types.AhkDeclaredProperties.Kind.METHOD;
+                var target = new de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget(property);
+                LookupElementBuilder item = item(target, name,
+                        AhkBundle.message(method ? "completion.own.method" : "completion.own.property", where),
+                        method ? AllIcons.Nodes.Method : AllIcons.Nodes.Property);
+                out.addElement(method ? item.withInsertHandler(Tables.PARENS) : item);
             }
         }
     }
 
     /**
-     * A function inside a class counts as a method (also one nested in a method); a function definition expression
-     * never does (v2.1, {@code p := () { ... }} in a class body).
+     * A function directly in a class is a method; a function nested in a method is not
+     * ({@link AhkLocals#isNestedFunction}), nor is a function definition expression (v2.1, {@code p := () { ... }}
+     * in a class body).
      */
     private static boolean isMethod(@NotNull AhkFunc func) {
-        return PsiTreeUtil.getParentOfType(func, AhkClass.class) != null && !AhkDefinitions.isFunctionExpression(func);
+        return AhkDefinitions.ownerClass(func) != null;
     }
 
     /**

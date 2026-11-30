@@ -4,8 +4,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,8 +16,10 @@ import java.util.regex.Pattern;
  * <p>
  * A paragraph ends at blank lines, at a changed indentation, at list items and tags (each starts a paragraph of its
  * own) and at lines that are never changed: separators, headings, tables, code blocks, {@code @example}, and in line
- * comments directives ({@code ;@...}), {@code ;;} and region markers. Words are never split, and a word that would
- * change the meaning at the start of a line stays at the end of the line before.
+ * comments directives ({@code ;@...}), {@code ;;} and region markers. A hard break (two spaces or a backslash, in
+ * doc comments also {@code <br>}) ends the line; in doc comments a {@code <br>} inside a line (not in a code span)
+ * starts a new line. Words are never split, and a word that would change the meaning at the start of a line stays at
+ * the end of the line before.
  */
 final class AhkParagraphFiller {
 
@@ -47,7 +50,7 @@ final class AhkParagraphFiller {
             Pattern.CASE_INSENSITIVE);
     /** Words that must not become the first one of a line. */
     private static final Pattern LINE_START_WORD = Pattern.compile(
-            "^(@.*|;.*|\\*.*|[-+>]|\\d+[.)]|#.*|\\|.*|```.*|~~~.*|[^\\p{L}\\p{N}]+|(end)?region)$",
+            "^(@.*|;.*|\\*.*|[-+>]|\\d+[.)]|#.*|\\|.*|```.*|~~~.*|[^\\p{L}\\p{N}]+|(end)?region|<br\\s*/?>.*|<br)$",
             Pattern.CASE_INSENSITIVE);
 
     private AhkParagraphFiller() {
@@ -67,7 +70,7 @@ final class AhkParagraphFiller {
         int first = 0;
         while (first <= caret) {
             int last = first;
-            while (last + 1 < parsed.size() && continues(parsed, first, last, tabSize)) last++;
+            while (last + 1 < parsed.size() && continues(parsed, first, last, kind, tabSize)) last++;
             if (caret <= last) {
                 return parsed.get(first).fixed ? null
                         : new Result(first, last, wrap(parsed.subList(first, last + 1), kind, margin, tabSize));
@@ -78,11 +81,12 @@ final class AhkParagraphFiller {
     }
 
     /** Does the line after {@code last} belong to the paragraph that starts at {@code first}? */
-    private static boolean continues(List<Line> lines, int first, int last, int tabSize) {
+    private static boolean continues(List<Line> lines, int first, int last, Kind kind, int tabSize) {
         Line current = lines.get(last);
         Line next = lines.get(last + 1);
         if (current.fixed || next.fixed || next.head > 0) return false;
         if (current.text.endsWith("  ") || current.text.endsWith("\\")) return false;   // hard line break
+        if (kind == Kind.DOC && AhkDocCommentFormatter.endsWithBreakTag(current.text)) return false;
         int column = width(next.prefix, tabSize);
         if (last == first && current.opener) return true;
         if (last == first && current.head > 0) {
@@ -97,7 +101,15 @@ final class AhkParagraphFiller {
         Line lastLine = lines.get(lines.size() - 1);
         String following = lines.size() > 1 ? lines.get(1).prefix : following(first, kind);
         List<String> words = new ArrayList<>();
-        for (Line line : lines) words.addAll(Arrays.asList(line.text.strip().split("\\s+")));
+        Set<Integer> forced = new HashSet<>();   // indexes of words that start a line after a <br>
+        for (Line line : lines) {
+            List<String> parts = kind == Kind.DOC
+                    ? AhkDocCommentFormatter.splitAtBreaks(line.text) : List.of(line.text);
+            for (int p = 0; p < parts.size(); p++) {
+                if (p > 0) forced.add(words.size());
+                for (String word : parts.get(p).strip().split("\\s+")) if (!word.isEmpty()) words.add(word);
+            }
+        }
         int end = words.size() - 1;
         words.set(end, words.get(end) + lastLine.tail);   // the end of the comment stays behind the last word
         StringBuilder result = new StringBuilder(first.prefix).append(words.get(0));
@@ -106,7 +118,7 @@ final class AhkParagraphFiller {
             String word = words.get(i);
             // "*/" at the start or end of a line would close the comment
             boolean mayBreak = !LINE_START_WORD.matcher(word).matches() && !words.get(i - 1).endsWith("*/");
-            if (mayBreak && column + 1 + word.length() > margin) {
+            if (forced.contains(i) || mayBreak && column + 1 + word.length() > margin) {
                 result.append('\n').append(following).append(word);
                 column = width(following, tabSize) + word.length();
             } else {

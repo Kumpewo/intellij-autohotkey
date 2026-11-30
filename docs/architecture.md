@@ -184,27 +184,51 @@ The generated PSI classes extend hand-written mixins (`mixin=` in the grammar):
 
 ## Type declarations (`types/`)
 
-`AhkTypeDeclarations` parses the comment pragmas `;@declare-type`, `;@declare-auto-type`, `;@declare-private` and
-`;@declare-member-type` of a file and of the files named `pragmas.ahk` that it includes directly (cached until the
+`AhkTypeDeclarations` parses the comment pragmas `;@declare-type`, `;@declare-auto-type`, `;@declare-private`,
+`;@declare-hidden` and `;@declare-member-type` of a file and of the files named `pragmas.ahk` that it includes directly (cached until the
 PSI changes, because own classes and pragmas can come from included files). It answers:
 
 - `lookup(file, name)`: declared classes of a name and whether the declaration is explicit (no wildcard);
 - `typeOf(expr)`: declared classes of the expression left of a dot (a name, `this` via `thisClass`, a member chain
-  `a.b.c` via `memberType`); completion (`addMembers`) and `AhkCommandInfo.qualifierClasses` (parameter info, help
-  variants) use it;
-- `memberType(file, receiver, member)`: the classes of `;@declare-type Class.member as Type` along the hierarchy of
-  the receiver's classes (the most derived declaration wins), from the file and from the file defining the own
-  class (entries with an `owner`; `lookup` and `privacy` ignore them); `;@declare-member-type` gives the same
-  entries, its members come from the PSI (`memberTargets`: the class-body statement of the next code line, or of the
-  comment's own line behind code), the text parser only checks the class;
+  `a.b.c` via `memberType`); a name that is a class and no parameter or local variable (built-in, own, in v2.1 also
+  resolved by `AhkModules`, `Module.Class`), `this` in a static member and a nested class after a class give a
+  `Declared` with `classObject` (static members count; `home` = file in which a class of another module is
+  resolved, `fileFor`); completion (`addMembers`) and `AhkCommandInfo.qualifierType`/`qualifierClasses` (parameter
+  info, help variants) use it;
+- `memberType(file, receiver, member)`: the classes of `;@declare-type Class.member as Type` (instance or static
+  member, the declaration names only the member) along the hierarchy of the receiver's classes (the most derived
+  declaration wins), from the file and from the file defining the own class (entries with an `owner`; `lookup` and
+  `privacy` ignore them); `;@declare-member-type` gives the same entries, its members come from the PSI
+  (`memberTargets`: the class-body statement of the next code line, or of the comment's own line behind code), the
+  text parser only checks the class;
 - `privacy(file, name)`: whether a member name is declared private (exactly or through a wildcard); `AhkAnnotator`
   uses it for member definitions, fields and names after the dot (color `AHK_PRIVATE_MEMBER`);
+- `isHidden(definitionFile, name)` / `hiddenIn(definitionFile, name, useFile)`: whether `;@declare-hidden` of the
+  file of a definition (or its `pragmas.ahk`) covers the name, and whether the name is therefore left out of
+  completion in another file (the completion copy counts as its original); `members` and `AhkCompletionContributor`
+  use it for own definitions only, never for built-in names;
 - `hierarchy(file, className)`: the class and its base classes as `Level` objects (own `AhkClass` or a built-in
   class from `members.txt`);
-- `members(file, declared)`: instance members along the hierarchy with their depth (for completion order);
+- `members(file, declared)`: instance members along the hierarchy with their depth (for completion order); for a
+  class object the static members, then the instance members of `Class` and its base classes; `nestedClasses` the
+  nested classes of a class object;
 - `problems(comment)`: warnings for the annotator (in a `pragmas.ahk` without "Unknown class.");
 - `nameOccurrences(comment)`: the class names and members of a type pragma that are references
   (`AhkTypeNameReference`).
+
+`AhkDeclaredProperties` parses `;@declare-own-property [static] Class.Name[(...)|[...]] [as Type]` (one member per
+line, cached per file). A `Property` holds the comment, the range of the name, the class and type (spelling of the
+class if known in the declaring file, as written in a `pragmas.ahk`), kind (method or property), `static` and the
+parameter text. `visible(file)` gives those of the file and of all files it includes (`AhkInclude.visibleFiles`),
+like definitions; `find` filters by class, name and `static`. `AhkTypeDeclarations.members`, `memberType` and
+`declared` add them per hierarchy level (before the class's own members), `problems` and `nameOccurrences`
+delegate to it. `navigation/AhkDeclaredPropertyTarget` (a `FakePsiElement` like `AhkFieldTarget`) is the target of a
+name after the dot (`AhkDefinitionReference`), the definition for `AhkOwnDoc` (signature, type, doc comment),
+`AhkCommandInfo.declaredSignature` (parameter info), Find Usages (`AhkFindUsagesProvider`, `AhkReferencesSearcher`)
+and the deprecation and doc tag inspections; `AhkRenameVeto` forbids renaming it. `AhkDocComment` finds its doc
+comment before the pragma comment (`documented`), and a `;@declare-own-property` line between a doc comment and a
+definition ends the search (`source`), so the comment belongs to the pragma alone; `documentedDefinition` returns
+the target, so `/**` + Enter, `@param` completion and checks work there too.
 
 `annotation/AhkInspectionSuppressor` suppresses the platform inspection "Non-ASCII characters" for names in
 AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` prefix for private members).
@@ -216,13 +240,17 @@ AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` p
   `AhkInclude.includeDirectory`/`typedDirectory`/`libraryDirectories`), hotkey (key names), name after the dot
   (members), free-standing name (built-ins, own definitions, global variables from `global` declarations via
   `AhkDefinitions.globalDeclarations` or `AhkModules.declaredVariables`, keywords), name after `global` in a function
-  (the same global variables without those of the function). It uses `AhkNames`,
+  (the same global variables without those of the function). Own definitions hidden with `;@declare-hidden` in
+  another file are left out (`AhkTypeDeclarations.hiddenIn`). It uses `AhkNames`,
   `AhkTypeDeclarations`, `AhkInclude` and `AhkKeywordCase` for the keyword spelling.
 - `AhkArguments` finds the owner of the arguments at a position (call, command, directive, method call) and the
   index of the current argument.
 - `AhkCommandInfo` loads `signatures.txt`, `method-signatures.txt`, `values.txt` and `options.txt` (option strings,
   with groups `@Name`; `options(...)` with the rule `Class.Method<FirstArgument>`), one set per language level, and
-  builds signatures of own functions and methods from their parameter lists.
+  builds signatures of own functions and methods from their parameter lists. A call `X(…)` of a built-in class
+  without a line in `signatures.txt` gets the forms of `Call` from `method-signatures.txt` of the first class in the
+  chain X, base of X … with a static `Call` in `members.txt` (`ValueError` → `Error.Call`); `Object.Call` counts only
+  for `Object` itself (`File`, `Gui.Edit` stay without forms).
 - `AhkParameterInfoHandler` shows the forms for the owner found by `AhkArguments`.
 - `AhkTypedHandler` opens the popup after `.` and `#` (in an include line also after `<`, quotes, `\`, `/`), the parameter info after `(`, and types `%` in pairs;
   `AhkQuoteHandler` types quotes in pairs.
@@ -236,7 +264,10 @@ AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` p
 - Local variables and parameters: `psi/AhkLocals` collects per scope (function, accessor, property,
   fat-arrow function; cached per PSI modification) the parameters, `local`/`static`/`global` declarations,
   assigned names and nested functions, and resolves a name by the rules of AutoHotkey v2 (closures, static nested
-  functions, assume-global). Where a free-standing name, command name or definition (parameter, `decl_item`,
+  functions, assume-global). The name of a nested function is known only in the function that directly encloses
+  it (`AhkLocals.nestedFunction`, `visibleNestedFunctions`, `isNestedFunction`): `AhkDefinitionReference` (free names)
+  returns that function alone and otherwise never a nested one, likewise completion, parameter info
+  (`AhkCommandInfo`), `@see` (`AhkOwnDoc`) and the rename conflicts. Where a free-standing name, command name or definition (parameter, `decl_item`,
   `for_vars`, `catch ... as`, `x => ...`) is local, `AhkDefinitionReferenceContributor` attaches an
   `AhkLocalReference` instead; its target `AhkLocalVariable` (a `FakePsiElement`, equal by scope and name) has a
   `LocalSearchScope` of the owning function, so `AhkReferencesSearcher` only searches there.
@@ -355,14 +386,24 @@ AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` p
 - `AhkExternalHelp` builds and starts the command line of the external viewer (`docs.txt`: setting or
   `AutoHotkey.chm`; `extra.txt`: always `hh.exe` with `help/extra.chm`, copied by `extraChm` to
   `<temp>/intellij-autohotkey/extra-<crc32>.chm` because `hh.exe` cannot read from the JAR; the CHM is built from
-  `help/extra.hhp`) and shows the chooser for several
-  entries.
+  `help/extra.hhp`) and shows the chooser for several entries. `hh.exe` remembers the window size per CHM file, so a
+  new copy (new plugin version) is unknown to it; the window `main` in `[WINDOWS]` of `extra.hhp` (default window)
+  gives it a usable start size in physical pixels instead of the small default in the top right corner.
 - `AhkHelpElement` is the target of a link inside a page.
 - `AhkManual` + `AhkManualAction` (menu *Help > AutoHotkey Plugin Manual*, also a link on the settings page) open
   the user manual (`help/extra/index.htm`): with `help/extra.chm` in `hh.exe` (`AhkExternalHelp.openExtra`), otherwise
   the files listed in the `[FILES]` section of `help/extra.hhp` are copied to `<temp>/intellij-autohotkey/manual/` and the
   start page opens in the browser. `extra.hhp` is the single list of the manual's files (pages and `help/styles/`);
   `testManualFilesAndLinks` checks that every page is listed and every link and anchor between them exists.
+- Sidebar and toolbar of the manual (CHM and browser): `help/styles/content.js`, an adapted copy of the script of the
+  AutoHotkey help (changes listed in its head), replaces the navigation pane of `hh.exe` (window `main` in
+  `extra.hhp` without navigation pane and toolbar). Every page loads it in `<head>` and starts it with
+  `<body><script>site.init();</script>`; the page then builds the layout and shows itself in a frame. Its data in
+  `help/styles/source/` are generated from `extra.hhc` (Content), `extra.hhk` (Index) and the pages (Search, one entry
+  per page and per `<h2>` with an id); a private build script writes them and then runs `hhc.exe`.
+  `testManualSidebarData` checks that they are up to date. Color scheme and font size are not saved: writing a
+  file needs ActiveX, and `hh.exe` asks for every page whether to allow it; `extra_chm_config.js` next to the copy of
+  the CHM file is only read. `dark.css` is not used by the popup.
 - `AhkHelpAction` (menu *Help > AutoHotkey v2.0 Help*) and `AhkHelpAction.V21` (*AutoHotkey v2.1 Help*) call
   `AhkExternalHelp.openDocs(project, level)`: the command line of the settings with the key `/docs/index.htm`,
   otherwise `hh.exe` with `findChm()` / `findChmV21()`, otherwise `AhkBundledDocs` copies the help shipped with the
@@ -377,7 +418,9 @@ AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` p
   `AhkOwnDoc` renders the page (`DocumentationMarkup`, Markdown via the platform's `DocMarkdownToHtmlConverter`,
   signature from `AhkCommandInfo.ownSignature`), finds the definitions of the token under the caret through the
   `AhkDefinitionReference` (`definitions`; after the dot of an expression with a declared type only the members
-  of its own classes, `receiverClasses`; own definitions go before the help topics in
+  of its own classes, `receiverClasses`, for a class object only static members and nested classes,
+  `isClassMember`, and of several only those of the nearest class of the chain, `nearest`; own definitions go before
+  the help topics in
   `AhkDocumentationProvider.generateDoc`), for properties and fields the kind and the declared type
   (`memberType` via `AhkTypeDeclarations.memberType`, at a use from the type left of the dot; `shortInfo` for
   Ctrl+hover), builds the overview for several matches and the links
@@ -388,7 +431,8 @@ AutoHotkey files (AutoHotkey allows non-ASCII characters in names, e.g. a `§` p
   pragmas. `annotation/AhkDocCommentAnnotator` warns about unknown parameters and classes (on the file, because the
   ranges lie outside of the definitions); `inspection/AhkDeprecatedInspection` (local inspection, also in Inspect Code)
   strikes out uses of deprecated definitions, including properties and fields (`AhkDocComment.of` takes an
-  `AhkClassProperty` or an `AhkFieldTarget`, whose comment stands before its statement). The tag lists are in
+  `AhkClassProperty` or an `AhkFieldTarget`, whose comment stands before its statement), and the marker of the
+  deprecated pragma `;@declare-auto-type` (`AhkTypeDeclarations.deprecatedMarkerRange`). The tag lists are in
   `AhkDocComment` (`TAGS` with a meaning, `TOLERATED_TAGS` such as `@author`: `others()`, own sections in
   `AhkOwnDoc` and own blocks in `AhkDocCommentFormatter`); any other tag is text of the description and an entry of
   `unknownTags()`, reported by `inspection/AhkUnknownDocTagInspection` with a quick fix to the most similar tag
@@ -416,7 +460,10 @@ with `hhc.exe extra.hhp`; the compiled `extra.chm` is checked in as well).
   breaks. "Reformat Code" works on the document and does not use this. The platform does not reduce surplus blank
   lines through the PSI (only "Reformat Code" does). `assertFormatted` in the tests checks both paths.
 - `AhkBlock` computes indents (content of brackets, bodies without a block, `case` bodies, continuation lines)
-  and the indent after Enter (`getChildAttributes`, `isIncomplete`).
+  and the indent after Enter (`getChildAttributes`, `isIncomplete`). A line comment on a line of its own inside a
+  continued statement gets read-only spacing (`isCommentLineInContinuation`: the line break before it is whitespace,
+  not a `CRLF` token); the lexer keeps its indentation as its own whitespace token (`IN_SKIP_LINES`,
+  `IN_HS_SECTION`), otherwise every reformat would add the indent once more.
 - `AhkLanguageCodeStyleSettingsProvider` selects the standard options and the preview, `AhkCodeStyleSettings`
   holds the own options, `AhkCodeStyleSettingsProvider` builds the page and adds the tab *Case*
   (`AhkCaseCodeStylePanel`).
@@ -431,11 +478,16 @@ with `hhc.exe extra.hhp`; the compiled `extra.chm` is checked in as well).
   `AhkCodeStyleSettings`, read and written by name) it rewrites the whole comment with `AhkDocCommentFormatter`
   (a pure text function: parse into description and tag blocks, adjust `@param`, render with alignment, blank lines
   and Markdown-aware wrapping) and replaces its tokens by one; the parameters come from
-  `AhkDocComment.documentedDefinition`.
+  `AhkDocComment.documentedDefinition`. Hard breaks (two spaces, backslash, `<br>` at the end of a line) split the
+  text into segments that are wrapped one by one, in the description and in tag texts; with wrapping,
+  `AhkDocCommentFormatter.splitAtBreaks` also splits after a `<br>` inside a line (outside code spans). In
+  *Ctrl+Q* only `<br>` is a line break: two spaces and a backslash at the end of a line are for the source only
+  (the platform's converter ignores two spaces; `AhkOwnDoc.withoutSourceBreaks` removes the backslash, not in code
+  blocks), and `<br />` of the converter or the author becomes `<br>`.
 - `AhkParagraphFillHandler` (*Edit > Fill Paragraph*) finds the comment in the line of the caret and replaces the
-  paragraph by the result of `AhkParagraphFiller` (a pure text function). The platform's own handler does not work
-  here, because line breaks are tokens. The right margin is the one of the language (tab *Wrapping and Braces*, only
-  `RIGHT_MARGIN`).
+  paragraph by the result of `AhkParagraphFiller` (a pure text function; in doc comments it uses `splitAtBreaks` and
+  ends a paragraph at a `<br>` at the end of a line). The platform's own handler does not work here, because line
+  breaks are tokens. The right margin is the one of the language (tab *Wrapping and Braces*, only `RIGHT_MARGIN`).
 - `AhkCommenter` defines the comment characters.
 
 `plugin.xml` sets `require-restart="true"`: after a dynamic update of the plugin, the IDE saved the code style scheme
@@ -789,7 +841,7 @@ template `fileTemplates/internal/AutoHotkey Script.ahk.ft`.
 |------|---------|------------|
 | `names/directives.txt`, `variables.txt`, `classes.txt`, `functions.txt`, `methods.txt`, `properties.txt`, `nested-classes.txt`, `keys.txt` | name lists | by hand |
 | `names/members.txt` | built-in class, base class, own members | generated from the help (maintainer tool) |
-| `names/signatures.txt` | signatures of functions and directives | generated once from the help, corrected by hand |
+| `names/signatures.txt` | signatures of functions, directives and class calls | by hand (generated once from the help); lines that differ from the help end with `; manual` |
 | `names/method-signatures.txt` | signatures of methods | generated from the help (maintainer tool) |
 | `names/values.txt` | parameter values | by hand |
 | `names/options.txt` | options in option strings (MsgBox, Gui, Gui.Add ...) | by hand |

@@ -86,8 +86,16 @@
     <param name="Local" value="extra\declare-auto-type.htm">
   </object>
   <li><object type="text/sitemap">
+    <param name="Name" value=";@declare-hidden">
+    <param name="Local" value="extra\declare-hidden.htm">
+  </object>
+  <li><object type="text/sitemap">
     <param name="Name" value=";@declare-member-type">
     <param name="Local" value="extra\declare-member-type.htm">
+  </object>
+  <li><object type="text/sitemap">
+    <param name="Name" value=";@declare-own-property">
+    <param name="Local" value="extra\declare-own-property.htm">
   </object>
   <li><object type="text/sitemap">
     <param name="Name" value=";@declare-private">

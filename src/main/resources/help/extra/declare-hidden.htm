@@ -1,0 +1,86 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<title>;@declare-hidden - Pragma | AutoHotkey v2 Plugin</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
+</head>
+<body><script>site.init();</script>
+
+<h1>;@declare-hidden</h1>
+
+<p>Leaves definitions with certain names out of completion in other files. A library often needs helpers that are
+not meant to be called directly, for example the function behind a method added with <code>DefineProp</code>. With
+this pragma, the scripts that include the library are no longer offered these helpers. This is a
+<a href="pragmas.htm">pragma</a>: AutoHotkey treats it as an ordinary comment.</p>
+
+<pre class="Syntax">;@<span class="func">declare-hidden</span> Pattern <span class="optional">, Pattern, ...</span></pre>
+
+<h2 id="Parameters">Parameters</h2>
+<dl>
+
+  <dt>Pattern</dt>
+  <dd>
+    <p>The names the declaration applies to. One of the following:</p>
+    <ul>
+      <li><strong>Name:</strong> exactly this name, e.g. <code>Array_ToString</code>.</li>
+      <li><strong>Prefix:</strong> all names starting with the prefix, e.g. <code>__impl_*</code> for
+        <code>__impl_ToString</code>.</li>
+      <li><strong>Suffix:</strong> all names ending with the suffix, e.g. <code>*_Impl</code> for
+        <code>Save_Impl</code>.</li>
+    </ul>
+    <p>A pattern may contain only one wildcard, at its start or end. Names may contain any character AutoHotkey allows
+    in names, including non-ASCII characters such as <code>§</code>.</p>
+  </dd>
+
+</dl>
+
+<h2 id="Effect">Effect</h2>
+<p>The pragma applies to the definitions in the file in which it stands: functions, classes, global variables
+declared with <code>global</code>, methods, properties and fields of classes, and members declared with
+<a href="declare-own-property.htm">;@declare-own-property</a>. Completion leaves matching names out in every other
+file that sees these definitions, for example a script that includes the library. In the file of the definition
+itself they are still offered, because that is where you use them.</p>
+<p>Only completion is affected: <kbd>Ctrl</kbd>+<kbd>B</kbd>, Find Usages, Rename, <kbd>Ctrl</kbd>+<kbd>Q</kbd>,
+parameter info and highlighting work as before. Built-in names are never hidden, and local variables and parameters
+belong to their function anyway.</p>
+
+<h2 id="Remarks">Remarks</h2>
+<p>The declaration applies to the whole file in which it stands, no matter where it is placed. Placed in a file named
+<code>pragmas.ahk</code>, it applies to the definitions of every file that includes it directly (see
+<a href="pragmas.htm#PragmaFile">Pragmas</a>). A <code>;@declare-hidden</code> in the script that uses a library has no
+effect on the library's names.</p>
+<p>AutoHotkey does not prevent calls from outside; the pragma only keeps the list of suggestions short.</p>
+<p>Case does not matter. Several patterns and several pragmas add up.</p>
+<p>Mistakes are marked in the comment: "Invalid pattern." and "',' expected.".</p>
+<p>The live template <code>dh</code> inserts <code>;@declare-hidden __impl_*</code>.</p>
+
+<h2 id="Related">Related</h2>
+<p><a href="declare-own-property.htm">;@declare-own-property</a>, <a href="declare-private.htm">;@declare-private</a>,
+<a href="pragmas.htm">Pragmas</a></p>
+
+<h2 id="Examples">Examples</h2>
+<div class="ex" id="ExHelper">
+<p><a class="ex_number" href="#ExHelper"></a> A library adds the method <code>ToString</code> to every array. Scripts
+that include it are offered <code>ToString</code> after the dot, but not the helper function.</p>
+<pre>;@declare-hidden __impl_*
+
+/**
+ * Joins all elements into one string.
+ * @param delim Separator between the elements.
+ */
+;@declare-own-property Array.ToString(delim := ", ")
+Array.Prototype.DefineProp("ToString", {call: __impl_ToString})
+
+__impl_ToString(arr, delim := ", ") {   <em>; not offered in other files</em>
+    s := ""
+    for element in arr
+        s .= delim String(element)
+    return SubStr(s, StrLen(delim) + 1)
+}</pre>
+</div>
+
+</body>
+</html>

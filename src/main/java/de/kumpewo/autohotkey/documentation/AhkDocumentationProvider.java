@@ -26,10 +26,11 @@ public class AhkDocumentationProvider extends AbstractDocumentationProvider impl
      * left ({@code Gui.Button}, also {@code extends Gui.Edit}) the nested class {@code Gui.Button}, otherwise the
      * word itself ({@code #Include} with {@code #}). In a line comment the pragma marker without the {@code ;}
      * ({@code ;@declare-type g as Gui} = {@code @declare-type}), wherever the caret is in the comment; other
-     * comments have no key.
+     * comments have no key. An element without a syntax node (a definition target such as a member declared with
+     * {@code ;@declare-own-property}, e.g. the target of a link in the popup) has no key either.
      */
     public static @Nullable String helpKey(@Nullable PsiElement element) {
-        if (element == null) return null;
+        if (element == null || element.getNode() == null) return null;
         String text = element.getText();
         if (element.getNode().getElementType() == AhkTypes.LINE_COMMENT) return pragmaKey(text);
         if (element.getNode().getElementType() != AhkTypes.IDENTIFIER) return text;
@@ -114,8 +115,9 @@ public class AhkDocumentationProvider extends AbstractDocumentationProvider impl
     /** Name after the dot ({@code obj.Name}, whole name). */
     private static boolean isMemberName(PsiElement e) {
         PsiElement parent = e.getParent();
-        return e.getNode().getElementType() == AhkTypes.IDENTIFIER && parent != null
-                && parent.getNode().getElementType() == AhkTypes.MEMBER_EXPR && parent.getFirstChild() != e;
+        return e.getNode() != null && e.getNode().getElementType() == AhkTypes.IDENTIFIER && parent != null
+                && parent.getNode() != null && parent.getNode().getElementType() == AhkTypes.MEMBER_EXPR
+                && parent.getFirstChild() != e;
     }
 
     /**
@@ -245,10 +247,13 @@ public class AhkDocumentationProvider extends AbstractDocumentationProvider impl
     }
 
     /**
-     * The class or member whose name in the comment contains the offset: the own class, field or property, or an
-     * {@link AhkHelpElement} with the help page of a built-in class; {@code null} elsewhere in the comment.
+     * The class or member whose name in the comment contains the offset: the own class, field or property, the
+     * member declared by {@code ;@declare-own-property}, or an {@link AhkHelpElement} with the help page of a built-in
+     * class; {@code null} elsewhere in the comment.
      */
     private static @Nullable PsiElement typeNameTarget(@NotNull PsiElement comment, int offset) {
+        var declared = de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget.of(comment);
+        if (declared != null && declared.property().nameRange().containsOffset(offset)) return declared;
         for (var reference : de.kumpewo.autohotkey.navigation.AhkTypeNameReference.in(comment)) {
             if (!reference.getAbsoluteRange().containsOffset(offset)) continue;
             PsiElement target = reference.resolve();

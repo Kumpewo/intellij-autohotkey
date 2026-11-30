@@ -14,12 +14,14 @@ import com.intellij.psi.util.PsiTreeUtil;
 import de.kumpewo.autohotkey.AhkBundle;
 import de.kumpewo.autohotkey.completion.AhkCommandInfo;
 import de.kumpewo.autohotkey.include.AhkInclude;
+import de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget;
 import de.kumpewo.autohotkey.navigation.AhkDefinitionReference;
 import de.kumpewo.autohotkey.navigation.AhkFieldTarget;
 import de.kumpewo.autohotkey.psi.AhkClass;
 import de.kumpewo.autohotkey.psi.AhkClassProperty;
 import de.kumpewo.autohotkey.psi.AhkDefinitions;
 import de.kumpewo.autohotkey.psi.AhkFunc;
+import de.kumpewo.autohotkey.psi.AhkLocals;
 import de.kumpewo.autohotkey.psi.AhkMemberExpr;
 import de.kumpewo.autohotkey.psi.AhkTypes;
 import de.kumpewo.autohotkey.types.AhkTypeDeclarations;
@@ -35,11 +37,12 @@ import java.util.regex.Pattern;
 
 /**
  * Quick documentation of own functions, methods, classes, properties and fields: signature, file and the doc comment
- * ({@link AhkDocComment}); for instance properties and fields also the declared type ({@code ;@declare-member-type},
- * {@code ;@declare-type Class.member}). The definitions are found by name like Ctrl+B ({@link AhkDefinitionReference});
- * after the dot of an expression with a declared type (or {@code this}) only those of its class and the own base
- * classes count. An own definition takes precedence over the built-in help. Several matching definitions give an
- * overview page with one link each ({@code psi_element://ahkdef:offset:url}).
+ * ({@link AhkDocComment}); for properties and fields (also static ones) the declared type
+ * ({@code ;@declare-member-type}, {@code ;@declare-type Class.member}). The definitions are found by name like Ctrl+B
+ * ({@link AhkDefinitionReference}); after the dot of an expression with a declared type (or {@code this}, or a class)
+ * only those of its class and the own base classes count, for a class only its static members and nested classes,
+ * otherwise only instance members. An own definition takes precedence over the built-in help. Several matching
+ * definitions give an overview page with one link each ({@code psi_element://ahkdef:offset:url}).
  */
 public final class AhkOwnDoc {
 
@@ -53,17 +56,22 @@ public final class AhkOwnDoc {
     private AhkOwnDoc() {
     }
 
-    /** Is the element a definition with own documentation (function, method, class, property or field)? */
+    /**
+     * Is the element a definition with own documentation (function, method, class, property, field or a member
+     * declared with {@code ;@declare-own-property})?
+     */
     public static boolean isDocumented(@Nullable PsiElement element) {
         return element instanceof AhkFunc || element instanceof AhkClass || element instanceof AhkClassProperty
-                || element instanceof AhkFieldTarget;
+                || element instanceof AhkFieldTarget || element instanceof AhkDeclaredPropertyTarget;
     }
 
     /**
      * The own definitions the token under the caret stands for: the definition itself if it is its name (also the
      * name of a field in its defining statement), otherwise the targets of the definition reference at the token. After
      * the dot of an expression with a declared type ({@link AhkTypeDeclarations#typeOf}) only the members of that
-     * class and its own base classes; none of them = no own definition (the help of a built-in type may follow).
+     * class and its own base classes, and of those only the ones of the nearest class in the chain that has the
+     * member, as AutoHotkey finds it ({@link #nearest}); none of them = no own definition (the help of a built-in type
+     * may follow).
      */
     public static @NotNull List<PsiElement> definitions(@Nullable PsiElement leaf) {
         if (leaf == null || leaf instanceof AhkHelpElement) return List.of();
@@ -81,34 +89,114 @@ public final class AhkOwnDoc {
         for (PsiReference reference : parent.getReferences()) {
             if (!(reference instanceof AhkDefinitionReference definitionReference)) continue;
             if (!reference.getAbsoluteRange().containsOffset(offset)) continue;
-            Set<AhkClass> owners = receiverClasses(definitionReference);
+            AhkTypeDeclarations.Declared receiver = receiverType(definitionReference);
+            Set<AhkClass> owners = receiver == null ? null : receiverClasses(definitionReference, receiver);
+            Set<String> levels = receiver == null ? null : receiverLevels(definitionReference, receiver);
             for (ResolveResult resolved : definitionReference.multiResolve(false)) {
                 PsiElement target = resolved.getElement();
                 if (!isDocumented(target) || result.contains(target)) continue;
-                if (owners != null && !owners.contains(ownerOf(target))) continue;
+                if (target instanceof AhkDeclaredPropertyTarget declared && levels != null) {
+                    if (!levels.contains(declared.property().owner().toLowerCase(java.util.Locale.ROOT))
+                            || declared.property().statics() != receiver.classObject()) {
+                        continue;
+                    }
+                } else if (owners != null && (!owners.contains(ownerOf(target))
+                        || isClassMember(target) != receiver.classObject())) {
+                    continue;
+                }
                 result.add(target);
+            }
+            if (receiver != null && result.size() > 1) {
+                result = nearest(definitionReference.getElement().getContainingFile(), receiver, result);
             }
         }
         return result;
     }
 
     /**
-     * For a name after the dot whose left side has a declared type (or is {@code this}): the own classes of that type
-     * and their own base classes; {@code null} if the type is unknown (then all definitions of the name count).
+     * Of several members with the same name only those of the nearest class in each chain of the receiver's classes
+     * (the class itself, then its base classes; for a class object then the chain of {@code Class}): {@code m.Dump}
+     * with {@code m as Map} is {@code Map.Dump}, not also {@code Object.Dump}. With several classes ({@code Gui|Menu})
+     * the nearest of each; the candidates unchanged if no class of a chain matches.
      */
-    private static @Nullable Set<AhkClass> receiverClasses(AhkDefinitionReference reference) {
+    private static List<PsiElement> nearest(@Nullable PsiFile file, AhkTypeDeclarations.Declared declared,
+                                            List<PsiElement> candidates) {
+        if (file == null) return candidates;
+        List<String> chains = new ArrayList<>(declared.classes());
+        if (declared.classObject()) chains.add("Class");
+        Set<PsiElement> result = new java.util.LinkedHashSet<>();
+        for (String className : chains) {
+            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(declared.fileFor(file), className)) {
+                List<PsiElement> found = candidates.stream().filter(c -> belongsTo(c, level)).toList();
+                if (!found.isEmpty()) {
+                    result.addAll(found);
+                    break;
+                }
+            }
+        }
+        return result.isEmpty() ? candidates : new ArrayList<>(result);
+    }
+
+    /** Is the member defined in the class of this level (own class, or by name for a declared member)? */
+    private static boolean belongsTo(PsiElement member, AhkTypeDeclarations.Level level) {
+        if (member instanceof AhkDeclaredPropertyTarget declared) {
+            return declared.property().owner().equalsIgnoreCase(level.name());
+        }
+        return level.own() != null && ownerOf(member) == level.own();
+    }
+
+    /**
+     * The declared type of the left side for a name after the dot ({@link AhkTypeDeclarations#typeOf}: declared,
+     * {@code this}, a class); {@code null} if unknown or no member reference.
+     */
+    private static @Nullable AhkTypeDeclarations.Declared receiverType(AhkDefinitionReference reference) {
         PsiElement element = reference.getElement();
         if (reference.kind() != AhkDefinitionReference.Kind.MEMBER || !(element instanceof AhkMemberExpr)) return null;
-        AhkTypeDeclarations.Declared declared = AhkTypeDeclarations.typeOf(element.getFirstChild());
-        PsiFile file = element.getContainingFile();
-        if (declared == null || file == null) return null;
+        return AhkTypeDeclarations.typeOf(element.getFirstChild());
+    }
+
+    /** The own classes of the receiver's type and their own base classes. */
+    private static Set<AhkClass> receiverClasses(AhkDefinitionReference reference,
+                                                 AhkTypeDeclarations.Declared declared) {
         Set<AhkClass> result = new HashSet<>();
+        PsiFile file = reference.getElement().getContainingFile();
+        if (file == null) return result;
         for (String className : declared.classes()) {
-            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(file, className)) {
+            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(declared.fileFor(file), className)) {
                 if (level.own() != null) result.add(level.own());
             }
         }
         return result;
+    }
+
+    /**
+     * The names (lower case) of the receiver's classes and all their base classes, own and built-in: the classes a
+     * member declared with {@code ;@declare-own-property} may belong to.
+     */
+    private static Set<String> receiverLevels(AhkDefinitionReference reference, AhkTypeDeclarations.Declared declared) {
+        Set<String> result = new HashSet<>();
+        PsiFile file = reference.getElement().getContainingFile();
+        if (file == null) return result;
+        for (String className : declared.classes()) {
+            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(declared.fileFor(file), className)) {
+                result.add(level.name().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        if (declared.classObject()) {   // the members every class object has
+            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(declared.fileFor(file), "Class")) {
+                result.add(level.name().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Does the definition belong to the class object rather than to its instances: a member with {@code static} or
+     * a nested class?
+     */
+    private static boolean isClassMember(PsiElement definition) {
+        if (definition instanceof AhkFieldTarget target) return target.field().isStatic();
+        return definition instanceof AhkClass || AhkTypeDeclarations.isStatic(definition);
     }
 
     /** The class that defines the member (method, property, field, nested class), or {@code null}. */
@@ -122,9 +210,12 @@ public final class AhkOwnDoc {
     /**
      * Signature as in the parameter info: {@code Box.Open(name, [force := false])}, {@code class Box extends Base};
      * for members the kind and the name with the class: {@code field Box.count}, {@code static field Box.total},
-     * {@code property Box.Item[index] (get, set)}.
+     * {@code property Box.Item[index] (get, set)}. A member declared with {@code ;@declare-own-property}:
+     * {@code Error.ToString([sep := " / "])}, {@code static Error.Make(text)}, {@code property Error.Details},
+     * {@code static property Error.Count}, {@code property Error.Item[index]}.
      */
     public static @NotNull String signature(@NotNull PsiElement definition) {
+        if (definition instanceof AhkDeclaredPropertyTarget declared) return declaredSignature(declared.property());
         if (definition instanceof AhkFieldTarget target) {
             AhkClass owner = ownerOf(target);
             return (target.field().isStatic() ? "static field " : "field ")
@@ -160,6 +251,22 @@ public final class AhkOwnDoc {
         return text.append(')').toString();
     }
 
+    /** Signature of a member declared with {@code ;@declare-own-property}, see {@link #signature}. */
+    private static String declaredSignature(de.kumpewo.autohotkey.types.AhkDeclaredProperties.Property property) {
+        StringBuilder text = new StringBuilder(property.statics() ? "static " : "");
+        if (property.kind() == de.kumpewo.autohotkey.types.AhkDeclaredProperties.Kind.METHOD) {
+            text.append(property.owner()).append('.').append(property.name()).append('(');
+            List<AhkCommandInfo.Parameter> parameters = AhkCommandInfo.declaredSignature(property, null).parameters();
+            for (int i = 0; i < parameters.size(); i++) {
+                if (i > 0) text.append(", ");
+                text.append(parameters.get(i).display());
+            }
+            return text.append(')').toString();
+        }
+        return text.append("property ").append(property.owner()).append('.').append(property.name())
+                .append(property.bracketText()).toString();
+    }
+
     /** {@code property Box.Item[index] (get, set)}: {@code static}, class, parameters, accessors ({@code =>} = get). */
     private static String propertySignature(AhkClassProperty property) {
         StringBuilder text = new StringBuilder(AhkTypeDeclarations.isStatic(property) ? "static property "
@@ -184,17 +291,25 @@ public final class AhkOwnDoc {
     }
 
     /**
-     * Declared type of an instance property or field ({@code ;@declare-member-type},
+     * Declared type of a property or field, also a static one ({@code ;@declare-member-type},
      * {@code ;@declare-type Class.member}): at a use after the dot of an expression with a declared type that of the
-     * expression's class, otherwise that of the defining class; {@code null} for other definitions, static members and
-     * undeclared ones. {@code context} = token under the caret (or {@code null}).
+     * expression's class, otherwise that of the defining class; for a member declared with
+     * {@code ;@declare-own-property} the type after {@code as}; {@code null} for other definitions and undeclared ones.
+     * {@code context} = token under the caret (or {@code null}).
      */
     public static @Nullable List<String> memberType(@NotNull PsiElement definition, @Nullable PsiElement context) {
         String name;
-        if (definition instanceof AhkFieldTarget target && !target.field().isStatic()) {
+        boolean statics;
+        if (definition instanceof AhkDeclaredPropertyTarget declared) {
+            String type = declared.property().type();
+            return type == null ? null : List.of(type);
+        }
+        if (definition instanceof AhkFieldTarget target) {
             name = target.getName();
-        } else if (definition instanceof AhkClassProperty property && !AhkTypeDeclarations.isStatic(property)) {
+            statics = target.field().isStatic();
+        } else if (definition instanceof AhkClassProperty property) {
             name = property.getName();
+            statics = AhkTypeDeclarations.isStatic(property);
         } else {
             return null;
         }
@@ -208,7 +323,8 @@ public final class AhkOwnDoc {
             receiver = AhkTypeDeclarations.typeOf(parent.getFirstChild());
         }
         if (receiver == null) {
-            receiver = new AhkTypeDeclarations.Declared(List.of(AhkTypeDeclarations.qualifiedName(owner)), true);
+            receiver = new AhkTypeDeclarations.Declared(List.of(AhkTypeDeclarations.qualifiedName(owner)), true,
+                    statics, null);
         }
         AhkTypeDeclarations.Declared type = AhkTypeDeclarations.memberType(file, receiver, name);
         return type == null ? null : type.classes();
@@ -330,6 +446,8 @@ public final class AhkOwnDoc {
         if (file == null) return null;
         PsiElement leaf = file.findElementAt(offset);
         if (leaf == null) return null;
+        AhkDeclaredPropertyTarget declared = AhkDeclaredPropertyTarget.of(leaf);
+        if (declared != null) return declared.getTextOffset() == offset ? declared : null;
         AhkDefinitions.Field field = AhkDefinitions.field(leaf);
         if (field != null) return new AhkFieldTarget(field);
         PsiElement definition = PsiTreeUtil.getParentOfType(leaf, AhkFunc.class, AhkClass.class, AhkClassProperty.class);
@@ -347,9 +465,47 @@ public final class AhkOwnDoc {
         return String.join("|", types.stream().map(AhkDocComment.Type::name).toList());
     }
 
-    /** Markdown to HTML (the platform's converter, as for other languages). */
+    /**
+     * Markdown to HTML (the platform's converter, as for other languages), after {@link #withoutSourceBreaks}.
+     * {@code <br />} and {@code <br/>} become {@code <br>}, which the popup surely shows as a line break.
+     */
     private static String markdown(PsiElement context, String text) {
-        return DocMarkdownToHtmlConverter.convert(context.getProject(), text);
+        return BR_XHTML.matcher(DocMarkdownToHtmlConverter.convert(context.getProject(), withoutSourceBreaks(text)))
+                .replaceAll("<br>");
+    }
+
+    /** {@code <br/>} and {@code <br />} as the converter or the author writes them. */
+    private static final Pattern BR_XHTML = Pattern.compile("<br\\s*/>", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Two spaces or a backslash at the end of a line only keep the line in the source (formatter); in the popup they
+     * are no line break, only {@code <br>} is. So a single backslash at the end of a line with text, before another
+     * line, is removed (the converter would make a line break of it); two spaces are ignored by the converter anyway.
+     * Code blocks (fenced or indented by 4 or a tab) stay as they are; an even number of backslashes is escaped text.
+     */
+    public static @NotNull String withoutSourceBreaks(@NotNull String text) {
+        String[] lines = text.split("\n", -1);
+        StringBuilder result = new StringBuilder();
+        String fence = null;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.strip();
+            if (fence == null && (trimmed.startsWith("```") || trimmed.startsWith("~~~"))) {
+                fence = trimmed.substring(0, 3);
+            } else if (fence != null && trimmed.startsWith(fence)) {
+                fence = null;
+            } else if (fence == null && i < lines.length - 1 && !trimmed.isEmpty()
+                    && !line.startsWith("    ") && !line.startsWith("\t")) {
+                int slashes = trimmed.length() - trimmed.replaceAll("\\\\+$", "").length();
+                if (slashes % 2 == 1 && !trimmed.equals("\\")) {
+                    line = line.stripTrailing();
+                    line = line.substring(0, line.length() - 1).stripTrailing();
+                }
+            }
+            if (i > 0) result.append('\n');
+            result.append(line);
+        }
+        return result.toString();
     }
 
     /**
@@ -393,7 +549,7 @@ public final class AhkOwnDoc {
     static @Nullable String seeTarget(@NotNull PsiElement context, @NotNull String name) {
         PsiFile file = context.getContainingFile();
         if (file == null) return null;
-        PsiElement own = ownDefinition(file, name);
+        PsiElement own = ownDefinition(context, file, name);
         if (own != null) return link(own);
         de.kumpewo.autohotkey.parser.AhkLanguageLevel level = de.kumpewo.autohotkey.parser.AhkLanguageLevel.of(file);
         // the whole name without a class (MsgBox, nested classes such as Gui.Button)
@@ -410,18 +566,26 @@ public final class AhkOwnDoc {
         return null;
     }
 
-    /** Own definition for a name in {@code @see}, see {@link #seeTarget}. */
-    private static @Nullable PsiElement ownDefinition(PsiFile file, String name) {
+    /**
+     * Own definition for a name in {@code @see}, see {@link #seeTarget}; a nested function only where it is known
+     * ({@link AhkLocals#nestedFunction}, e.g. in the doc comment of another nested function of the same function).
+     */
+    private static @Nullable PsiElement ownDefinition(PsiElement context, PsiFile file, String name) {
         AhkClass cls = AhkTypeDeclarations.ownClass(file, name);
         if (cls != null) return cls;
         int dot = name.lastIndexOf('.');
         if (dot < 0) {
+            AhkFunc nested = AhkLocals.nestedFunction(name, context);
+            if (nested != null) return nested;
             List<PsiFile> files = new ArrayList<>();
             files.add(file);
             files.addAll(AhkInclude.visibleFiles(file));
             for (PsiFile source : files) {
                 for (AhkFunc func : PsiTreeUtil.findChildrenOfType(source, AhkFunc.class)) {
-                    if (AhkDefinitions.ownerClass(func) == null && name.equalsIgnoreCase(func.getName())) return func;
+                    if (AhkDefinitions.ownerClass(func) == null && !AhkLocals.isNestedFunction(func)
+                            && name.equalsIgnoreCase(func.getName())) {
+                        return func;
+                    }
                 }
             }
             return null;

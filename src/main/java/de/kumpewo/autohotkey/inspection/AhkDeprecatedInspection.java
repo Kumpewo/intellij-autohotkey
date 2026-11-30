@@ -3,11 +3,13 @@ package de.kumpewo.autohotkey.inspection;
 import com.intellij.codeInspection.LocalInspectionTool;
 import com.intellij.codeInspection.ProblemHighlightType;
 import com.intellij.codeInspection.ProblemsHolder;
+import com.intellij.psi.PsiComment;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiElementVisitor;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.psi.PsiReference;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.ResolveResult;
 import com.intellij.psi.util.CachedValueProvider;
 import com.intellij.psi.util.CachedValuesManager;
@@ -23,6 +25,7 @@ import de.kumpewo.autohotkey.psi.AhkClassProperty;
 import de.kumpewo.autohotkey.psi.AhkDefinitions;
 import de.kumpewo.autohotkey.psi.AhkFunc;
 import de.kumpewo.autohotkey.psi.AhkTypes;
+import de.kumpewo.autohotkey.types.AhkTypeDeclarations;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,18 +39,30 @@ import java.util.Set;
  * Inspection "Use of a deprecated definition": a name whose matching definitions (as for Ctrl+B, by name) are all
  * functions, methods, classes, properties or fields marked {@code @deprecated} in their doc comment
  * ({@link AhkDocComment}) is struck out, with the first line of the {@code @deprecated} text as message. Only names
- * that some deprecated definition of the file or the files it includes has are resolved. As an inspection it
- * also runs in <i>Code &gt; Inspect Code</i> for a whole project, and its level can be changed in the settings.
+ * that some deprecated definition of the file or the files it includes has are resolved. The marker of the deprecated
+ * pragma {@code ;@declare-auto-type} is struck out as well. As an inspection it also runs in <i>Code &gt; Inspect
+ * Code</i> for a whole project, and its level can be changed in the settings.
  */
 public class AhkDeprecatedInspection extends LocalInspectionTool {
 
-    /** Checks every identifier. */
+    /** Checks every identifier and every line comment that is a deprecated pragma. */
     @Override
     public @NotNull PsiElementVisitor buildVisitor(@NotNull ProblemsHolder holder, boolean isOnTheFly) {
         return new PsiElementVisitor() {
             @Override
             public void visitElement(@NotNull PsiElement element) {
-                if (element.getNode() == null || element.getNode().getElementType() != AhkTypes.IDENTIFIER) return;
+                if (element.getNode() == null) return;
+                if (element instanceof PsiComment comment
+                        && element.getNode().getElementType() == AhkTypes.LINE_COMMENT) {
+                    TextRange marker = AhkTypeDeclarations.deprecatedMarkerRange(comment);
+                    if (marker != null) {
+                        holder.registerProblem(element, AhkBundle.message("pragma.deprecated.auto.type"),
+                                ProblemHighlightType.LIKE_DEPRECATED,
+                                marker.shiftLeft(element.getTextRange().getStartOffset()));
+                    }
+                    return;
+                }
+                if (element.getNode().getElementType() != AhkTypes.IDENTIFIER) return;
                 String message = message(element);
                 if (message != null) holder.registerProblem(element, message, ProblemHighlightType.LIKE_DEPRECATED);
             }
@@ -92,8 +107,8 @@ public class AhkDeprecatedInspection extends LocalInspectionTool {
     }
 
     /**
-     * Names (lower case) of the deprecated functions, methods, classes, properties and fields in the file and the
-     * files it includes, recomputed on every PSI change.
+     * Names (lower case) of the deprecated functions, methods, classes, properties, fields and members declared with
+     * {@code ;@declare-own-property} in the file and the files it includes, recomputed on every PSI change.
      */
     private static Set<String> deprecatedNames(PsiFile file) {
         return CachedValuesManager.getCachedValue(file, () -> {
@@ -110,6 +125,10 @@ public class AhkDeprecatedInspection extends LocalInspectionTool {
                     for (AhkDefinitions.Field field : AhkDefinitions.fields(cls)) {
                         addIfDeprecated(new AhkFieldTarget(field), field.name(), names);
                     }
+                }
+                for (var property : de.kumpewo.autohotkey.types.AhkDeclaredProperties.inFile(source)) {
+                    addIfDeprecated(new de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget(property),
+                            property.name(), names);
                 }
             }
             return CachedValueProvider.Result.create(Set.copyOf(names), PsiModificationTracker.getInstance(file.getProject()));

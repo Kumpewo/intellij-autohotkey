@@ -49,9 +49,14 @@ import java.util.regex.Pattern;
  *       {@code *X as Gui.X}. Only built-in classes, not own ones.</li>
  *   <li>{@code ;@declare-private Pattern, ...}: member names (methods, properties, fields) shown in the color for
  *       private members ({@link #privacy}).</li>
- *   <li>{@code ;@declare-member-type Class}: type of the instance field or property defined in the next code line
- *       (blank lines and comments in between are skipped) or behind which it stands ({@link #memberTargets}), as
- *       {@code ;@declare-type Owner.member as Class} for each name of that line. Exactly one class.</li>
+ *   <li>{@code ;@declare-hidden Pattern, ...}: names of the definitions of the file (functions, classes, global
+ *       variables, members) that completion leaves out in other files ({@link #isHidden}).</li>
+ *   <li>{@code ;@declare-member-type Class}: type of the field or property (with or without {@code static})
+ *       defined in the next code line (blank lines and comments in between are skipped) or behind which it stands
+ *       ({@link #memberTargets}), as {@code ;@declare-type Owner.member as Class} for each name of that line.
+ *       Exactly one class.</li>
+ *   <li>{@code ;@declare-own-property}: members added at run time, see {@link AhkDeclaredProperties}; they count in
+ *       {@link #members} and {@link #memberType}.</li>
  * </ul>
  * A name can belong to several classes. It is "explicit" if at least one pattern without a wildcard matches
  * exactly; only then does the declaration take precedence over a built-in name in highlighting.
@@ -61,6 +66,7 @@ public final class AhkTypeDeclarations {
     public static final String DECLARE_TYPE = ";@declare-type";
     public static final String DECLARE_AUTO_TYPE = ";@declare-auto-type";
     public static final String DECLARE_PRIVATE = ";@declare-private";
+    public static final String DECLARE_HIDDEN = ";@declare-hidden";
     public static final String DECLARE_MEMBER_TYPE = ";@declare-member-type";
     /** File whose pragmas also apply in the files that include it directly (one place for a whole project). */
     public static final String PRAGMA_FILE = "pragmas.ahk";
@@ -97,13 +103,19 @@ public final class AhkTypeDeclarations {
 
     /**
      * A pattern with its class; {@code text} in lower case, without the wildcard. {@code className} null = a pattern of
-     * {@code ;@declare-private}. {@code owner} set = declaration of the instance member {@code text} of this class
-     * ({@code Owner.member as Class}, spelling as resolved in the declaring file), null = declaration of a name.
+     * {@code ;@declare-private}, or with {@code hidden} of {@code ;@declare-hidden}. {@code owner} set = declaration of
+     * the member {@code text} of this class ({@code Owner.member as Class}, spelling as resolved in the declaring
+     * file), null = declaration of a name.
      */
-    private record Entry(Kind kind, String text, @Nullable String className, @Nullable String owner) {
+    private record Entry(Kind kind, String text, @Nullable String className, @Nullable String owner, boolean hidden) {
         /** Entry for a name (not a member). */
         Entry(Kind kind, String text, @Nullable String className) {
-            this(kind, text, className, null);
+            this(kind, text, className, null, false);
+        }
+
+        /** Entry of a type declaration or of {@code ;@declare-private}, not hidden. */
+        Entry(Kind kind, String text, @Nullable String className, @Nullable String owner) {
+            this(kind, text, className, owner, false);
         }
 
         /** Does the pattern match the (lower-case) name? */
@@ -126,9 +138,22 @@ public final class AhkTypeDeclarations {
 
     /**
      * Declared classes of a name (spelling from members.txt or the definition, nested with a dot; without
-     * duplicates) and whether it is declared explicitly.
+     * duplicates) and whether it is declared explicitly. {@code classObject}: the expression is the class itself
+     * ({@code Box} in {@code Box.count}, {@code this} in a static method), not an instance of it; then its static
+     * members count. {@code home}: file in which the class names are resolved (a class of a v2.1 module that is not
+     * visible from the file of use), null = the file of use ({@link #fileFor}).
      */
-    public record Declared(@NotNull List<String> classes, boolean explicit) {
+    public record Declared(@NotNull List<String> classes, boolean explicit, boolean classObject,
+                           @Nullable PsiFile home) {
+        /** Declared instance type, class names resolved in the file of use. */
+        public Declared(@NotNull List<String> classes, boolean explicit) {
+            this(classes, explicit, false, null);
+        }
+
+        /** The file in which the class names are resolved: {@link #home} or else the file of use. */
+        public @NotNull PsiFile fileFor(@NotNull PsiFile file) {
+            return home != null && home.isValid() ? home : file;
+        }
     }
 
     /**
@@ -218,18 +243,27 @@ public final class AhkTypeDeclarations {
      * Declared classes of an expression left of a dot, null = unknown:
      * <ul>
      *   <li>a name: {@link #lookup(PsiElement, String)};</li>
-     *   <li>{@code this} in an instance method, property or field initializer of a class: that class;</li>
-     *   <li>{@code a.b}: the classes declared for the member {@code b} of the classes of {@code a}
-     *       ({@link #memberType}), step by step along the chain ({@code myGui.log.view}).</li>
+     *   <li>otherwise a name that is a class (own, also from a v2.1 module, or built-in) and no local variable: the
+     *       class object ({@link Declared#classObject});</li>
+     *   <li>{@code this} in an instance method, property or field initializer of a class: that class; in a static
+     *       one: the class object;</li>
+     *   <li>{@code a.b}: for a class object the nested class {@code b} (also of a base class), otherwise the classes
+     *       declared for the member {@code b} of the classes of {@code a} ({@link #memberType}), step by step along
+     *       the chain ({@code myGui.log.view}); {@code Module.Class} in v2.1 gives the class object.</li>
      * </ul>
      */
     public static @Nullable Declared typeOf(@Nullable PsiElement expr) {
         if (expr == null) return null;
         IElementType type = expr.getNode().getElementType();
-        if (type == AhkTypes.REF_EXPR) return lookup(expr, expr.getText());
+        if (type == AhkTypes.REF_EXPR) {
+            Declared declared = lookup(expr, expr.getText());
+            return declared != null ? declared : classObject(expr);
+        }
         if (type == AhkTypes.LITERAL_EXPR && expr.getText().equalsIgnoreCase("this")) {
             AhkClass cls = thisClass(expr);
-            return cls == null ? null : new Declared(List.of(qualifiedName(cls)), true);
+            if (cls != null) return new Declared(List.of(qualifiedName(cls)), true);
+            AhkClass owner = thisClass(expr, true);
+            return owner == null ? null : new Declared(List.of(qualifiedName(owner)), true, true, null);
         }
         if (type != AhkTypes.MEMBER_EXPR) return null;
         ASTNode name = expr.getNode().getLastChildNode();
@@ -239,9 +273,76 @@ public final class AhkTypeDeclarations {
                 || name.getElementType() == AhkTypes.NUMBER) {
             return null;
         }
-        Declared receiver = typeOf(expr.getFirstChild());
         PsiFile file = expr.getContainingFile();
-        return receiver == null || file == null ? null : memberType(file, receiver, name.getText());
+        if (file == null) return null;
+        Declared receiver = typeOf(expr.getFirstChild());
+        if (receiver == null) return moduleClass(expr.getFirstChild(), name.getText());
+        if (receiver.classObject()) {
+            PsiFile in = receiver.fileFor(file);
+            for (String className : receiver.classes()) {
+                for (Level level : hierarchy(in, className)) {
+                    Level nested = resolve(in, level.name() + "." + name.getText());
+                    if (nested != null) return new Declared(List.of(nested.name()), true, true, receiver.home());
+                }
+            }
+        }
+        return memberType(file, receiver, name.getText());
+    }
+
+    /**
+     * The class object a plain name stands for: a built-in class, in a v2.1 file a class the module logic resolves
+     * (own or imported), otherwise an own class of the file and the files it includes; null for a local variable
+     * or parameter of the same name (AutoHotkey allows {@code file := FileOpen(...)} in a function) and for other
+     * names.
+     */
+    private static @Nullable Declared classObject(PsiElement ref) {
+        PsiElement identifier = ref.getFirstChild();
+        PsiFile file = ref.getContainingFile();
+        String name = ref.getText();
+        if (identifier == null || file == null || identifier.getNextSibling() != null
+                || identifier.getNode().getElementType() != AhkTypes.IDENTIFIER
+                || de.kumpewo.autohotkey.psi.AhkLocals.resolve(identifier) != null) {
+            return null;
+        }
+        AhkNames.BuiltinClass builtin = AhkNames.of(file).builtinClass(name);
+        if (builtin != null) return new Declared(List.of(builtin.name()), true, true, null);
+        if (de.kumpewo.autohotkey.module.AhkModules.isActive(file)) {
+            var result = de.kumpewo.autohotkey.module.AhkModules.resolve(ref, name, finder(name), false);
+            for (PsiElement target : result.targets()) {
+                if (target instanceof AhkClass cls) {
+                    return new Declared(List.of(qualifiedName(cls)), true, true, cls.getContainingFile());
+                }
+            }
+        }
+        Level level = resolve(file, name);
+        return level == null ? null : new Declared(List.of(level.name()), true, true, null);
+    }
+
+    /** {@code Module.Name} in a v2.1 file: the class object if the module exports a class of that name. */
+    private static @Nullable Declared moduleClass(@Nullable PsiElement qualifier, String name) {
+        if (qualifier == null || !de.kumpewo.autohotkey.module.AhkModules.isActive(qualifier.getContainingFile())) {
+            return null;
+        }
+        var module = de.kumpewo.autohotkey.module.AhkModules.qualifierModule(qualifier,
+                AhkTypeDeclarations::finder);
+        if (module == null) return null;
+        if (module.isBuiltin()) {
+            AhkNames.BuiltinClass builtin = AhkNames.of(qualifier).builtinClass(name);
+            return builtin == null ? null : new Declared(List.of(builtin.name()), true, true, null);
+        }
+        var result = de.kumpewo.autohotkey.module.AhkModules.exports(module, name, finder(name), false);
+        for (PsiElement target : result.targets()) {
+            if (target instanceof AhkClass cls) {
+                return new Declared(List.of(qualifiedName(cls)), true, true, cls.getContainingFile());
+            }
+        }
+        return null;
+    }
+
+    /** Finder of the module logic for free-standing definitions (functions, classes) of this name. */
+    private static de.kumpewo.autohotkey.module.AhkModules.Finder finder(String name) {
+        return de.kumpewo.autohotkey.navigation.AhkDefinitionReference.finder(
+                de.kumpewo.autohotkey.navigation.AhkDefinitionReference.Kind.FREE, name, null);
     }
 
     /**
@@ -250,9 +351,17 @@ public final class AhkTypeDeclarations {
      * otherwise (outside of classes, static members).
      */
     public static @Nullable AhkClass thisClass(@NotNull PsiElement element) {
+        return thisClass(element, false);
+    }
+
+    /**
+     * With {@code statics} false {@link #thisClass(PsiElement)}; with true the class whose class object {@code this}
+     * is: the enclosing class, if the element is in one of its static methods, properties or field initializers.
+     */
+    public static @Nullable AhkClass thisClass(@NotNull PsiElement element, boolean statics) {
         PsiElement member = null;
         for (PsiElement p = element.getParent(); p != null && !(p instanceof PsiFile); p = p.getParent()) {
-            if (p instanceof AhkClass cls) return member == null || isStatic(member) ? null : cls;
+            if (p instanceof AhkClass cls) return member == null || isStatic(member) != statics ? null : cls;
             PsiElement parent = p.getParent();
             boolean inClassBody = parent != null && parent.getNode().getElementType() == AhkTypes.BLOCK
                     && parent.getParent() instanceof AhkClass;
@@ -265,21 +374,30 @@ public final class AhkTypeDeclarations {
     }
 
     /**
-     * Classes declared for the instance member of the receiver's classes ({@code ;@declare-type Class.member as
-     * Type}), including base classes (the most derived class with a declaration wins). Declarations count from the
-     * file and from the file that defines the own class (a library declares the members of its classes for every
-     * user). Null = not declared.
+     * Classes declared for the member of the receiver's classes ({@code ;@declare-type Class.member as Type}),
+     * including base classes (the most derived class with a declaration wins): an instance member, for a class
+     * object ({@link Declared#classObject}) a static one; a declaration names the member only, so it applies to
+     * both. Declarations count from the file and from the file that defines the own class (a library declares the
+     * members of its classes for every user), plus the type after {@code as} of a property declared with
+     * {@code ;@declare-own-property} (instance or static as declared, visible like a definition). Null = not declared.
      */
     public static @Nullable Declared memberType(@NotNull PsiFile file, @NotNull Declared receiver,
                                                 @NotNull String member) {
         String lower = member.toLowerCase(Locale.ROOT);
         Set<String> classes = new LinkedHashSet<>();
+        PsiFile in = receiver.fileFor(file);   // a class of another module: the declarations of its files
         for (String className : receiver.classes()) {
-            for (Level level : hierarchy(file, className)) {
+            for (Level level : hierarchy(in, className)) {
                 Set<String> found = new LinkedHashSet<>();
-                addMemberTypes(entries(file), level, lower, found);
+                addMemberTypes(entries(in), level, lower, found);
                 PsiFile home = level.own() == null ? null : level.own().getContainingFile();
-                if (home != null && home != file) addMemberTypes(entries(home), level, lower, found);
+                if (home != null && home != in) addMemberTypes(entries(home), level, lower, found);
+                for (AhkDeclaredProperties.Property property : declared(file, in, level.name(), member,
+                        receiver.classObject())) {
+                    if (property.type() != null && property.kind() == AhkDeclaredProperties.Kind.PROPERTY) {
+                        found.add(property.type());
+                    }
+                }
                 if (!found.isEmpty()) {
                     classes.addAll(found);
                     break;
@@ -307,7 +425,9 @@ public final class AhkTypeDeclarations {
         String lower = name.toLowerCase(Locale.ROOT);
         Privacy result = Privacy.NONE;
         for (Entry entry : entries(file)) {
-            if (entry.className() != null || entry.owner() != null || !entry.matches(lower)) continue;
+            if (entry.className() != null || entry.owner() != null || entry.hidden() || !entry.matches(lower)) {
+                continue;
+            }
             if (entry.kind() == Kind.EXACT) return Privacy.EXPLICIT;
             result = Privacy.WILDCARD;
         }
@@ -315,36 +435,169 @@ public final class AhkTypeDeclarations {
     }
 
     /**
-     * Instance members of all classes including base classes (own and built-in), each name once, in the order of
-     * the classes; within a chain the derived class wins. Own classes: methods, properties and fields without
-     * {@code static}, no nested classes. {@code depth} = level in the chain (0 = declared class); if a name is in
-     * several classes, the smallest level counts.
+     * Is the name of a definition in this file hidden from completion with {@code ;@declare-hidden} (in the file or a
+     * directly included {@code pragmas.ahk})? Case-insensitive. Completion leaves such names out in every other file;
+     * in the file of the definition itself they are still offered.
+     */
+    public static boolean isHidden(@NotNull PsiFile definitionFile, @NotNull String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (Entry entry : entries(definitionFile)) {
+            if (entry.hidden() && entry.matches(lower)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Is the definition with this name, which stands in {@code definitionFile}, hidden from completion in
+     * {@code useFile} ({@link #isHidden}, and the two are different files)? The file of use may be the copy that
+     * completion works on; it counts as its original file. False without a definition file.
+     */
+    public static boolean hiddenIn(@Nullable PsiFile definitionFile, @Nullable String name, @NotNull PsiFile useFile) {
+        if (definitionFile == null || name == null || sameFile(definitionFile, useFile)) return false;
+        return isHidden(definitionFile, name);
+    }
+
+    /** Are the two the same file (also the completion copy and its original)? */
+    private static boolean sameFile(@NotNull PsiFile a, @NotNull PsiFile b) {
+        PsiFile originalA = a.getOriginalFile();
+        PsiFile originalB = b.getOriginalFile();
+        if (a == b || originalA == originalB) return true;
+        var fileA = originalA.getVirtualFile();
+        return fileA != null && fileA.equals(originalB.getVirtualFile());
+    }
+
+    /**
+     * Members of all classes including base classes (own and built-in), each name once, in the order of the
+     * classes; within a chain the derived class wins. {@code depth} = level in the chain (0 = declared class); if a
+     * name is in several classes, the smallest level counts. Nested classes are not included
+     * ({@link #nestedClasses}).
+     * <ul>
+     *   <li>instance type: the instance members; own classes: methods, properties and fields without
+     *       {@code static};</li>
+     *   <li>class object ({@link Declared#classObject}): the static members of the class and its base classes
+     *       (built-in: the {@code static} line of members.txt), then, one level deeper each, the instance members
+     *       of {@code Class} and its base classes ({@code Prototype}, {@code DefineProp} ...), which every class
+     *       object has.</li>
+     * </ul>
+     * For completion: members of own classes and {@code ;@declare-own-property} members whose name is hidden with
+     * {@code ;@declare-hidden} in another file ({@link #hiddenIn}) are left out; built-in members never.
      */
     public static @NotNull List<AhkNames.Member> members(@NotNull PsiFile file, @NotNull Declared declared) {
         Map<String, AhkNames.Member> result = new LinkedHashMap<>();
+        PsiFile in = declared.fileFor(file);
+        boolean statics = declared.classObject();
+        int maxDepth = 0;
         for (String className : declared.classes()) {
             int depth = 0;
-            for (Level level : hierarchy(file, className)) {
-                AhkNames.BuiltinClass builtin = level.builtin();
+            for (Level level : hierarchy(in, className)) {
+                addDeclared(result, file, in, level, depth, statics);
+                addLevel(result, file, level, depth++, statics);
+            }
+            maxDepth = Math.max(maxDepth, depth);
+        }
+        if (statics) {
+            int depth = maxDepth;
+            for (Level level : hierarchy(in, "Class")) {
+                addDeclared(result, file, in, level, depth, false);
+                addLevel(result, file, level, depth++, false);
+            }
+        }
+        return new ArrayList<>(result.values());
+    }
+
+    /**
+     * Adds the members of the class of one level declared with {@code ;@declare-own-property} that are visible in the
+     * file of use or in the file that resolves the class names ({@code in}); before the members of the class itself,
+     * so that a declaration of an existing member wins (its documentation).
+     */
+    private static void addDeclared(Map<String, AhkNames.Member> result, PsiFile file, PsiFile in, Level level,
+                                    int depth, boolean statics) {
+        for (AhkDeclaredProperties.Property property : declared(file, in, level.name(), null, statics)) {
+            if (hiddenIn(property.comment().getContainingFile(), property.name(), file)) continue;
+            add(result, new AhkNames.Member(property.name(), property.kind() == AhkDeclaredProperties.Kind.METHOD,
+                    level.name(), depth));
+        }
+    }
+
+    /**
+     * Declarations ({@code ;@declare-own-property}) of a member of the class (null = all members) visible in the file
+     * of use and, if different, in the file that resolves the class names; each pragma once.
+     */
+    public static @NotNull List<AhkDeclaredProperties.Property> declared(@NotNull PsiFile file, @NotNull PsiFile in,
+                                                                         @NotNull String owner, @Nullable String name,
+                                                                         boolean statics) {
+        List<AhkDeclaredProperties.Property> result = new ArrayList<>(
+                AhkDeclaredProperties.find(file, owner, name, statics));
+        if (in != file) {
+            for (AhkDeclaredProperties.Property property : AhkDeclaredProperties.find(in, owner, name, statics)) {
+                if (!result.contains(property)) result.add(property);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Adds the members of one level: instance members, or with {@code statics} the static ones; members of an own
+     * class hidden from {@code file} ({@link #hiddenIn}) are left out.
+     */
+    private static void addLevel(Map<String, AhkNames.Member> result, PsiFile file, Level level, int depth,
+                                 boolean statics) {
+        AhkNames.BuiltinClass builtin = level.builtin();
+        AhkClass own = level.own();
+        if (builtin != null) {
+            if (statics) {
+                for (String m : builtin.statics()) add(result, new AhkNames.Member(m, true, level.name(), depth));
+                return;
+            }
+            for (String m : builtin.methods()) add(result, new AhkNames.Member(m, true, level.name(), depth));
+            for (String p : builtin.properties()) add(result, new AhkNames.Member(p, false, level.name(), depth));
+        } else if (own != null) {
+            PsiFile home = own.getContainingFile();
+            for (AhkFunc func : methods(own, statics)) {
+                String name = func.getName();
+                if (name != null && !hiddenIn(home, name, file)) {
+                    add(result, new AhkNames.Member(name, true, level.name(), depth));
+                }
+            }
+            for (AhkClassProperty property : PsiTreeUtil.findChildrenOfType(own, AhkClassProperty.class)) {
+                ASTNode id = property.getNode().findChildByType(AhkTypes.IDENTIFIER);
+                if (id == null || AhkDefinitions.ownerClass(property) != own || isStatic(property) != statics
+                        || hiddenIn(home, id.getText(), file)) {
+                    continue;
+                }
+                add(result, new AhkNames.Member(id.getText(), false, level.name(), depth));
+            }
+            for (AhkDefinitions.Field field : AhkDefinitions.fields(own)) {   // count := 0, static count := 0
+                if (field.isStatic() == statics && !hiddenIn(home, field.name(), file)) {
+                    add(result, new AhkNames.Member(field.name(), false, level.name(), depth));
+                }
+            }
+        }
+    }
+
+    /**
+     * Nested classes of a class object ({@link Declared#classObject}) and its base classes (simple names, each
+     * once: {@code Inner} of {@code Outer.Inner}, {@code Edit} of {@code Gui.Edit}); empty for an instance type.
+     */
+    public static @NotNull List<String> nestedClasses(@NotNull PsiFile file, @NotNull Declared declared) {
+        if (!declared.classObject()) return List.of();
+        Map<String, String> result = new LinkedHashMap<>();
+        PsiFile in = declared.fileFor(file);
+        AhkNames names = AhkNames.of(file);
+        for (String className : declared.classes()) {
+            for (Level level : hierarchy(in, className)) {
                 AhkClass own = level.own();
-                if (builtin != null) {
-                    for (String m : builtin.methods()) add(result, new AhkNames.Member(m, true, level.name(), depth));
-                    for (String p : builtin.properties()) add(result, new AhkNames.Member(p, false, level.name(), depth));
-                } else if (own != null) {
-                    for (AhkFunc func : ownMethods(own)) {
-                        String name = func.getName();
-                        if (name != null) add(result, new AhkNames.Member(name, true, level.name(), depth));
+                if (own != null) {
+                    for (AhkClass inner : PsiTreeUtil.findChildrenOfType(own, AhkClass.class)) {
+                        if (AhkDefinitions.ownerClass(inner) == own && inner.getName() != null) {
+                            result.putIfAbsent(inner.getName().toLowerCase(Locale.ROOT), inner.getName());
+                        }
                     }
-                    for (AhkClassProperty property : PsiTreeUtil.findChildrenOfType(own, AhkClassProperty.class)) {
-                        ASTNode id = property.getNode().findChildByType(AhkTypes.IDENTIFIER);
-                        if (id == null || AhkDefinitions.ownerClass(property) != own || isStatic(property)) continue;
-                        add(result, new AhkNames.Member(id.getText(), false, level.name(), depth));
-                    }
-                    for (AhkDefinitions.Field field : AhkDefinitions.fields(own)) {   // instance fields (count := 0)
-                        if (!field.isStatic()) add(result, new AhkNames.Member(field.name(), false, level.name(), depth));
+                } else {
+                    for (String inner : names.nestedClassesOf(level.name())) {
+                        result.putIfAbsent(inner.toLowerCase(Locale.ROOT), inner);
                     }
                 }
-                depth++;
             }
         }
         return new ArrayList<>(result.values());
@@ -359,9 +612,14 @@ public final class AhkTypeDeclarations {
 
     /** Methods directly in the own class without {@code static} (instance methods). */
     public static @NotNull List<AhkFunc> ownMethods(@NotNull AhkClass cls) {
+        return methods(cls, false);
+    }
+
+    /** Methods directly in the own class: with {@code statics} those with {@code static}, otherwise the others. */
+    public static @NotNull List<AhkFunc> methods(@NotNull AhkClass cls, boolean statics) {
         List<AhkFunc> result = new ArrayList<>();
         for (AhkFunc func : PsiTreeUtil.findChildrenOfType(cls, AhkFunc.class)) {
-            if (AhkDefinitions.ownerClass(func) == cls && !isStatic(func)) result.add(func);
+            if (AhkDefinitions.ownerClass(func) == cls && isStatic(func) == statics) result.add(func);
         }
         return result;
     }
@@ -372,15 +630,20 @@ public final class AhkTypeDeclarations {
      * one in the class wins. {@code null} if there is none.
      */
     public static @Nullable Object instanceMember(@NotNull AhkClass cls, @NotNull String name) {
+        return member(cls, name, false);
+    }
+
+    /** Like {@link #instanceMember}; with {@code statics} the static field or property without parameters. */
+    public static @Nullable Object member(@NotNull AhkClass cls, @NotNull String name, boolean statics) {
         for (AhkClassProperty property : PsiTreeUtil.findChildrenOfType(cls, AhkClassProperty.class)) {
-            if (AhkDefinitions.ownerClass(property) == cls && !isStatic(property)
+            if (AhkDefinitions.ownerClass(property) == cls && isStatic(property) == statics
                     && name.equalsIgnoreCase(property.getName())
                     && property.getNode().findChildByType(AhkTypes.INDEX_PARAMETER_LIST) == null) {
                 return property;
             }
         }
         for (AhkDefinitions.Field field : AhkDefinitions.fields(cls)) {
-            if (!field.isStatic() && name.equalsIgnoreCase(field.name())) return field;
+            if (field.isStatic() == statics && name.equalsIgnoreCase(field.name())) return field;
         }
         return null;
     }
@@ -483,10 +746,12 @@ public final class AhkTypeDeclarations {
     }
 
     /**
-     * Errors in the pragma of this comment (empty if it is not a pragma or everything is correct). In a
-     * {@code pragmas.ahk} an unknown class is not reported: its own classes come from the files that include it.
+     * Errors in the pragma of this comment (empty if it is not a pragma or everything is correct), also of
+     * {@code ;@declare-own-property} ({@link AhkDeclaredProperties#problems}). In a {@code pragmas.ahk} an unknown
+     * class is not reported: its own classes come from the files that include it.
      */
     public static @NotNull List<Problem> problems(@NotNull PsiComment comment) {
+        if (AhkDeclaredProperties.isMarker(comment)) return AhkDeclaredProperties.problems(comment);
         PsiFile file = comment.getContainingFile();
         Function<String, String> classes = classResolver(file);
         if (isPragmaFile(file)) {
@@ -514,12 +779,19 @@ public final class AhkTypeDeclarations {
     /**
      * The names in the pragma of this line comment that can refer to definitions: the class after {@code as} and
      * the class and member of {@code Class.member} in {@code ;@declare-type}, the class of
-     * {@code ;@declare-member-type}. Names before {@code as} (variables, patterns) and the other pragmas have none.
+     * {@code ;@declare-member-type}, the class and the type of {@code ;@declare-own-property} (its member name is the
+     * definition itself). Names before {@code as} (variables, patterns) and the other pragmas have none.
      * Only the form is checked, not whether the class exists. Empty for other comments.
      */
     public static @NotNull List<NameOccurrence> nameOccurrences(@NotNull PsiComment comment) {
         List<NameOccurrence> result = new ArrayList<>();
         if (comment.getNode().getElementType() != AhkTypes.LINE_COMMENT) return result;
+        if (AhkDeclaredProperties.isMarker(comment)) {
+            for (TextRange range : AhkDeclaredProperties.classNameRanges(comment)) {
+                result.add(new NameOccurrence(range, null));
+            }
+            return result;
+        }
         String text = comment.getText();
         int offset = comment.getTextRange().getStartOffset();
         int bodyStart = markerLength(text);
@@ -563,20 +835,32 @@ public final class AhkTypeDeclarations {
         }
     }
 
-    /** Absolute range of the marker ({@code ;@declare-member-type}) in the comment, without leading whitespace. */
+    /** Absolute range of the pragma marker (e.g. {@code ;@declare-member-type}), without leading whitespace. */
     private static TextRange markerRange(PsiComment comment) {
         String text = comment.getText();
         int end = markerLength(text);
-        int start = end - DECLARE_MEMBER_TYPE.length();
+        int start = 0;
+        while (start < end && Character.isWhitespace(text.charAt(start))) start++;
         return new TextRange(start, end).shiftRight(comment.getTextRange().getStartOffset());
     }
 
     /**
-     * The instance members defined in the code line after the comment (blank lines and comments in between are
-     * skipped), or in its own line if the comment follows code there: the property of a {@code Name { get ... }} or
-     * {@code Name => ...} line without parameters, or the instance fields of a statement in the class body
-     * ({@code a := 1, b := 2} gives both). Empty if that line is something else (method, static member, property
-     * with parameters, code outside of a class body).
+     * Absolute range of the marker if the comment is the deprecated pragma {@code ;@declare-auto-type}, otherwise
+     * {@code null}.
+     */
+    public static @Nullable TextRange deprecatedMarkerRange(@NotNull PsiComment comment) {
+        String text = comment.getText();
+        int end = markerLength(text);
+        if (end == 0 || !StringUtil.startsWithIgnoreCase(text.trim(), DECLARE_AUTO_TYPE)) return null;
+        return markerRange(comment);
+    }
+
+    /**
+     * The members defined in the code line after the comment (blank lines and comments in between are skipped), or
+     * in its own line if the comment follows code there: the property of a {@code Name { get ... }} or
+     * {@code Name => ...} line without parameters, or the fields of a statement in the class body
+     * ({@code a := 1, b := 2} gives both), each with or without {@code static}. Empty if that line is something
+     * else (method, property with parameters, code outside of a class body).
      */
     public static @NotNull List<MemberTarget> memberTargets(@NotNull PsiComment comment) {
         // behind code in the same line: that line
@@ -603,15 +887,14 @@ public final class AhkTypeDeclarations {
         if (!sameLine && firstCodeLeaf(statement) != leaf) return List.of();   // the pragma must stand before the line
         if (statement instanceof AhkClassProperty property) {
             ASTNode id = property.getNode().findChildByType(AhkTypes.IDENTIFIER);
-            if (id == null || isStatic(property)
-                    || property.getNode().findChildByType(AhkTypes.INDEX_PARAMETER_LIST) != null) {
+            if (id == null || property.getNode().findChildByType(AhkTypes.INDEX_PARAMETER_LIST) != null) {
                 return List.of();
             }
             return List.of(new MemberTarget(cls, id.getText()));
         }
         List<MemberTarget> result = new ArrayList<>();
         for (AhkDefinitions.Field field : AhkDefinitions.fields(cls)) {
-            if (!field.isStatic() && PsiTreeUtil.isAncestor(statement, field.identifier(), false)) {
+            if (PsiTreeUtil.isAncestor(statement, field.identifier(), false)) {
                 result.add(new MemberTarget(cls, field.name()));
             }
         }
@@ -681,7 +964,8 @@ public final class AhkTypeDeclarations {
     private static int markerLength(String text) {
         int start = 0;
         while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
-        for (String marker : new String[]{DECLARE_TYPE, DECLARE_AUTO_TYPE, DECLARE_PRIVATE, DECLARE_MEMBER_TYPE}) {
+        for (String marker : new String[]{DECLARE_TYPE, DECLARE_AUTO_TYPE, DECLARE_PRIVATE, DECLARE_HIDDEN,
+                DECLARE_MEMBER_TYPE}) {
             int end = start + marker.length();
             if (StringUtil.startsWithIgnoreCase(text.substring(start), marker)
                     && (end == text.length() || Character.isWhitespace(text.charAt(end)))) {
@@ -699,6 +983,7 @@ public final class AhkTypeDeclarations {
         if (bodyStart == 0) return new Parsed(entries, problems);
         boolean auto = StringUtil.startsWithIgnoreCase(text.trim(), DECLARE_AUTO_TYPE);
         boolean priv = StringUtil.startsWithIgnoreCase(text.trim(), DECLARE_PRIVATE);
+        boolean hidden = StringUtil.startsWithIgnoreCase(text.trim(), DECLARE_HIDDEN);
         TextRange whole = TextRange.from(offset, text.length());
 
         if (StringUtil.startsWithIgnoreCase(text.trim(), DECLARE_MEMBER_TYPE)) {
@@ -721,8 +1006,8 @@ public final class AhkTypeDeclarations {
                 problems.add(new Problem(at.shiftRight(offset), INVALID_PATTERN));
             } else if (auto) {
                 parseAuto(text, words, offset, entries, problems, names);
-            } else if (priv) {
-                parsePrivate(text, words, offset, entries, problems);
+            } else if (priv || hidden) {
+                parseNamePattern(text, words, offset, entries, problems, hidden);
             } else {
                 parseType(text, words, offset, entries, problems, classes);
             }
@@ -757,7 +1042,7 @@ public final class AhkTypeDeclarations {
         return new Parsed(List.of(), problems, cls);
     }
 
-    /** "Pattern as Class"; pattern = name pattern or {@code Class.member} (instance member, without wildcards). */
+    /** "Pattern as Class"; pattern = name pattern or {@code Class.member} (instance or static member, no wildcards). */
     private static void parseType(String text, List<TextRange> words, int offset, List<Entry> entries,
                                   List<Problem> problems, Function<String, String> classes) {
         TextRange patternRange = words.get(0);
@@ -805,9 +1090,9 @@ public final class AhkTypeDeclarations {
         entries.add(new Entry(kind, pattern.group(2).toLowerCase(Locale.ROOT), cls, owner));
     }
 
-    /** ";@declare-private": one name pattern per section (name, prefix* or *suffix). */
-    private static void parsePrivate(String text, List<TextRange> words, int offset, List<Entry> entries,
-                                     List<Problem> problems) {
+    /** ";@declare-private" and ";@declare-hidden": one name pattern per section (name, prefix* or *suffix). */
+    private static void parseNamePattern(String text, List<TextRange> words, int offset, List<Entry> entries,
+                                         List<Problem> problems, boolean hidden) {
         TextRange patternRange = words.get(0);
         if (words.size() > 1) {
             problems.add(new Problem(words.get(1).shiftRight(offset), COMMA_EXPECTED));
@@ -819,7 +1104,7 @@ public final class AhkTypeDeclarations {
             return;
         }
         Kind kind = !pattern.group(1).isEmpty() ? Kind.SUFFIX : !pattern.group(3).isEmpty() ? Kind.PREFIX : Kind.EXACT;
-        entries.add(new Entry(kind, pattern.group(2).toLowerCase(Locale.ROOT), null));
+        entries.add(new Entry(kind, pattern.group(2).toLowerCase(Locale.ROOT), null, null, hidden));
     }
 
     /** Class pattern: every matching class K becomes "*K as K" (for Gui.X "*X as Gui.X"). */

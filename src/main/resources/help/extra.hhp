@@ -1,6 +1,6 @@
 ; HTML Help Workshop project for the plugin's own help pages (help/extra/): the user manual and the pragmas.
 ; The [FILES] section is also the list of files AhkManual copies to the temporary folder when there is no CHM.
-; Compile in this directory: hhc.exe extra.hhp  ->  extra.chm
+; Build together with the data of the sidebar (styles/source/, generated from extra.hhc, extra.hhk and the pages).
 ; The project lives in help/ (not in help/extra/), so that the topics inside the CHM have the same paths as in
 ; help/lookup/extra.txt (/extra/declare-type.htm) and the relative stylesheet link ../styles/theme.css works.
 [OPTIONS]
@@ -9,10 +9,18 @@ Compiled file=extra.chm
 Contents file=extra.hhc
 Index file=extra.hhk
 Default topic=extra\index.htm
+Default Window=main
 Display compile progress=No
-Full-text search=Yes
+Full-text search=No
 Language=0x409 English (United States)
 Title=AutoHotkey v2 Plugin
+
+[WINDOWS]
+; Start size and position of the help window (left, top, right, bottom), so that every new copy of the CHM file
+; opens in a usable size instead of the small default in the top right corner. hh.exe takes physical pixels (no
+; scaling), 1600 x 1000 fits a Full HD screen. Flags 0x4A000: remember the size and position the user set, no
+; toolbar, title from the page. No navigation pane: tabs, toolbar and search come from styles/content.js.
+main="AutoHotkey v2 Plugin","extra.hhc","extra.hhk","extra\index.htm","extra\index.htm",,,,,0x4A000,,0x0,[80,20,1680,1020],0x0,0x0,,,,,0
 
 [FILES]
 extra\index.htm
@@ -39,7 +47,9 @@ extra\limitations.htm
 extra\declare-type.htm
 extra\declare-auto-type.htm
 extra\declare-private.htm
+extra\declare-hidden.htm
 extra\declare-member-type.htm
+extra\declare-own-property.htm
 extra\ignore-next-line.htm
 extra\images\settings-autohotkey.png
 extra\images\debugger-overview.png
@@ -54,3 +64,9 @@ styles\content.css
 styles\icons.ttf
 styles\highlighter\light.css
 styles\highlighter\highlighter.css
+styles\highlighter\dark.css
+styles\dark.css
+styles\content.js
+styles\source\data_toc.js
+styles\source\data_index.js
+styles\source\data_search.js

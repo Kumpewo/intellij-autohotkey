@@ -5,8 +5,9 @@
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
 </head>
-<body>
+<body><script>site.init();</script>
 
 <h1>Navigation</h1>
 
@@ -56,6 +57,7 @@ Log(text) {
   <li><strong>Local</strong> are the parameters, names declared with <code>local</code> or <code>static</code>, and names that are assigned (<code>x := 1</code>, <code>x += 1</code>, <code>x++</code>), passed by reference (<code>&amp;x</code>) or used as <code>for</code> and <code>catch ... as</code> variables - anywhere in the function, as AutoHotkey decides this when the script loads.</li>
   <li><strong>Not local</strong> are names that are only read (they may be global variables), names declared <code>global</code>, all names that are only assigned in an assume-global function (<code>global</code> alone as the first line), built-in variables, and the names of functions and classes (built-in or own) unless they are parameters or declared <code>local</code>/<code>static</code>.</li>
   <li><strong>Nested functions</strong> share the variables of the enclosing function that it has as parameters, declares or assigns, unless they declare the name themselves; a <code>static</code> nested function only shares <code>static</code> variables. A <code>global</code> declaration in the enclosing function applies to the nested functions as well.</li>
+  <li><strong>The name of a nested function</strong> is known only in the function that directly encloses it, there everywhere (also in its other nested functions), and there it hides a global function of the same name. <a href="completion.htm">Completion</a>, <kbd>Ctrl</kbd>+<kbd>B</kbd>, parameter info, <kbd>Ctrl</kbd>+<kbd>Q</kbd>, <a href="#Usages">Find Usages</a> and <a href="#Rename">Rename</a> follow this rule; outside, the name is unknown.</li>
 </ul>
 <p>For such a variable, <kbd>Ctrl</kbd>+<kbd>B</kbd> leads to its first definition (parameter, declaration or first assignment); <a href="completion.htm">completion</a>, <a href="#Usages">Find Usages</a>, <a href="#Rename">Rename</a> and the <a href="editor.htm#Occurrences">highlighting of occurrences</a> only look at the same variable, so a <code>count</code> in another function or a global <code>count</code> is not affected. Variables outside of functions (global variables) still work by name.</p>
 <div class="ex" id="ExLocals">

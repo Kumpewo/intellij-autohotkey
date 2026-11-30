@@ -400,6 +400,26 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertNull(parameterInfo("MeineFunktion(<caret>)\n"));
     }
 
+    /**
+     * A call of a built-in class takes the forms of its static Call, also from a base class; a line in
+     * signatures.txt wins; Object.Call does not count for other classes; v2.1 has its own forms of IsSet.
+     */
+    public void testParameterInfoClassCall() {
+        assertEquals("Message, [What], [Extra] | 1", parameterInfo("throw Error(\"x\", <caret>)\n"));
+        assertEquals("Message, [What], [Extra] | 0", parameterInfo("throw ValueError(<caret>)\n"));
+        assertEquals("Message, [What], [Extra] | 0", parameterInfo("throw IndexError(<caret>)\n"));
+        assertEquals("[Code], [What], [Extra] | 0", parameterInfo("throw OSError(<caret>)\n"));
+        assertEquals("[Options], [Title], [EventObj] | 0", parameterInfo("g := Gui(<caret>)\n"));
+        assertEquals("Key1, Value1, Key2, Value2, ... | 0", parameterInfo("m := Map(<caret>)\n"));
+        assertEquals("[Options], [EndKeys], [MatchList] | 0", parameterInfo("h := InputHook(<caret>)\n"));
+        assertNull(parameterInfo("e := Enumerator(<caret>)\n"));
+        assertNull(parameterInfo("f := File(<caret>)\n"));
+        assertEquals("<no parameters> | 0", parameterInfo("m := MenuBar(<caret>)\n"));
+        assertEquals("Var | 0", parameterInfo("x := IsSet(<caret>)\n"));
+        assertEquals("Var / UnsetExpression | 0",
+                parameterInfo("#Requires AutoHotkey v2.1-alpha.39\nx := IsSet(<caret>)\n"));
+    }
+
     /** IsSet is not a keyword, but a normal name (built-in function). */
     public void testIsSetIsNormalName() {
         myFixture.configureByText("a.ahk", "x := IsSet(a)\n");
@@ -451,7 +471,11 @@ public class AhkPluginTest extends BasePlatformTestCase {
         // own methods first, in addition to built-in; free functions of the same name not
         assertEquals("K.SetColor(a, [b]) / " + setColor + " | 0", parameterInfo(
                 "SetColor(z) {\n}\nclass K {\n    SetColor(a, b?) {\n    }\n}\nm.SetColor(<caret>)\n"));
-        assertEquals("K.Tuwas() | 0", parameterInfo("class K {\n    Tuwas() {\n    }\n}\nk.Tuwas(<caret>)\n"));
+        assertEquals("K.Tuwas() | 0", parameterInfo("class K {\n    Tuwas() {\n    }\n}\nobj.Tuwas(<caret>)\n"));
+        // the class itself: only its static methods (k is the class K, names are case-insensitive)
+        String statics = "class K {\n    Tuwas() {\n    }\n    static Neu(a) {\n    }\n}\n";
+        assertNull(parameterInfo(statics + "k.Tuwas(<caret>)\n"));
+        assertEquals("K.Neu(a) | 0", parameterInfo(statics + "K.Neu(<caret>)\n"));
         // variadic: [...] applies to further arguments
         assertEquals("Array.Push([Value], [Value2], [...]) | 4", parameterInfo(
                 ";@declare-type arr as Array\narr.Push(1, 2, 3, 4, <caret>)\n"));
@@ -734,6 +758,26 @@ public class AhkPluginTest extends BasePlatformTestCase {
                 + "^+\"::Send '\"\"{Left}'\n\"::MsgBox\n"
                 + "sumfn := Sum(p, q) => p + q\nMsgBox sumfn(1, 2) Sum(3, 4)\n");
         myFixture.checkHighlighting(true, false, false);
+    }
+
+    /**
+     * Two derefs in one line: each %name% ends at its own second "%"; Reformat Code keeps the space before the second
+     * one (otherwise "b %m%" would become the dynamic name "b%m%").
+     */
+    public void testTwoDerefsInOneLine() {
+        String line = "s .= p.o %m%(k) p.i %m%(v)\n";
+        assertFormatted(line, line);
+        assertFormatted("s .= a %m%(k) b %m%(v)\n", "s .= a %m%(k) b %m%(v)\n");
+        assertEquals(List.of("%m%", "%m%"), derefTexts(line));
+        assertEquals(List.of("%b%", "%d%"), derefTexts("x := a%b%c%d%\n"));
+        assertEquals(List.of("%m%", "%a%", "%b%"), derefTexts("x := p.i%m%(v) . %a% %b%\n"));
+    }
+
+    /** Texts of all derefs {@code %…%} of the text, in document order. */
+    private List<String> derefTexts(String text) {
+        myFixture.configureByText("a.ahk", text);
+        return com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(myFixture.getFile(),
+                de.kumpewo.autohotkey.psi.AhkDerefExpr.class).stream().map(PsiElement::getText).toList();
     }
 
     /** Continuation lines of these forms get one continuation indent. */
@@ -1194,8 +1238,11 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertTrue(own.toString(), own.containsAll(List.of("Run", "log", "Show", "AddEdit", "HasProp")));
         assertFalse(own.toString(), own.contains("Scroll"));
         assertFalse(own.toString(), own.contains("Write"));
-        // in a static method this is the class itself: no restriction
-        assertTrue(suggestions(decl + inCreate).contains("Scroll"));
+        // in a static method this is the class itself: its static members, those of every class object
+        List<String> statics = suggestions(decl + inCreate);
+        assertTrue(statics.toString(), statics.containsAll(List.of("Create", "Call", "Prototype", "DefineProp")));
+        assertFalse(statics.toString(), statics.contains("Scroll"));
+        assertFalse(statics.toString(), statics.contains("Run"));
         // outside of a class: no restriction
         assertTrue(suggestions("x := this.<caret>\n").contains("Push"));
     }
@@ -1280,7 +1327,7 @@ public class AhkPluginTest extends BasePlatformTestCase {
     }
 
     public void testDeclaredNextMemberTypeWarnings() {
-        String noMember = "<warning descr=\"No instance field or property without parameters follows.\">"
+        String noMember = "<warning descr=\"No field or property without parameters follows.\">"
                 + ";@declare-member-type</warning>";
         myFixture.configureByText("a.ahk", String.join("\n",
                 "class ToolLog {", "}",
@@ -1291,7 +1338,7 @@ public class AhkPluginTest extends BasePlatformTestCase {
                 "    b := 1",
                 "    <warning descr=\"Class expected.\">;@declare-member-type</warning>",
                 "    c := 1",
-                "    " + noMember + " ToolLog",
+                "    ;@declare-member-type ToolLog",
                 "    static d := 1",
                 "    " + noMember + " ToolLog",
                 "    Run() {", "    }",
@@ -1534,6 +1581,52 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertNotNull(target);
         assertEquals(myFixture.getFile().getText().indexOf("§count"), target.getTextOffset());
         assertEquals("§count", target.getNavigationElement().getText());
+    }
+
+    /** After the name of a class: its static members and nested classes, with types and Ctrl+Q. */
+    public void testStaticMembersOfAClass() {
+        String classes = String.join("\n",
+                "class Mode {", "    static INFO := 1, WARN := 2", "    static Names => [\"info\", \"warn\"]",
+                "    static Parse(text) {", "    }", "    level := 0", "    Run() {", "    }",
+                "    class Flags {", "        static ALL := 3", "    }", "}",
+                "class SubMode extends Mode {", "    static DEBUG := 0", "}",
+                "class Other {", "    static INFO := 9", "    Write() {", "    }", "}", "");
+        // own class: static fields, properties, methods, nested classes; no instance members, nothing foreign
+        List<String> list = suggestions(classes + "x := Mode.<caret>\n");
+        assertTrue(list.toString(), list.containsAll(List.of("INFO", "WARN", "Names", "Parse", "Flags", "Prototype",
+                "DefineProp", "HasProp")));
+        for (String absent : List.of("level", "Run", "Write", "DEBUG", "Push")) {
+            assertFalse(absent + " in " + list, list.contains(absent));
+        }
+        // inherited from the base class, nested classes step by step
+        assertTrue(suggestions(classes + "x := SubMode.<caret>\n").containsAll(List.of("DEBUG", "INFO", "Flags")));
+        List<String> flags = suggestions(classes + "x := Mode.Flags.<caret>\n");
+        assertTrue(flags.toString(), flags.contains("ALL") && !flags.contains("INFO"));
+        // a parameter of the same name is no class
+        assertTrue(suggestions(classes + "f(mode) {\n    x := mode.<caret>\n}\n").contains("Write"));
+        // built-in class: its static members and nested classes, not the instance members
+        List<String> gui = suggestions("x := Gui.<caret>\n");
+        assertTrue(gui.toString(), gui.containsAll(List.of("Call", "Edit", "ListView", "Prototype")));
+        assertFalse(gui.toString(), gui.contains("AddEdit"));
+        // type of a static field: ;@declare-type and ;@declare-member-type
+        String typed = ";@declare-type Mode.INFO as Other\n" + classes.replace("    static Names =>",
+                "    ;@declare-member-type Other\n    static Names =>");
+        List<String> info = suggestions(typed + "x := Mode.INFO.<caret>\n");
+        assertTrue(info.toString(), info.contains("Write") && !info.contains("Parse"));
+        assertTrue(suggestions(typed + "x := SubMode.Names.<caret>\n").contains("Write"));
+        // Ctrl+Q: only the static member of the class, with the type
+        de.kumpewo.autohotkey.documentation.AhkDocumentationProvider provider =
+                new de.kumpewo.autohotkey.documentation.AhkDocumentationProvider();
+        myFixture.configureByText("a.ahk", typed + "x := Mode.IN<caret>FO\n");
+        PsiElement leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
+        String doc = provider.generateDoc(leaf, leaf);
+        assertTrue(doc, doc.contains("static field Mode.INFO") && !doc.contains("Other.INFO") && doc.contains("Type:"));
+        assertEquals("static field Mode.INFO : Other", provider.getQuickNavigateInfo(leaf, leaf));
+        // the member in the pragma refers to the static field
+        myFixture.configureByText("a.ahk", typed.replaceFirst("Mode.INFO as", "Mode.IN<caret>FO as"));
+        PsiElement target = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset()).resolve();
+        assertNotNull(target);
+        assertEquals(myFixture.getFile().getText().indexOf("INFO := 1"), target.getTextOffset());
     }
 
     public void testNavigationBaseClass() {
@@ -1815,6 +1908,46 @@ public class AhkPluginTest extends BasePlatformTestCase {
         // not after "local"/"static" and not at the top level
         assertFalse(suggestionsInFile(dir, "#Include lib.ahk\nF() {\n    local Gv<caret>\n}\n").contains("GvLib"));
         assertFalse(suggestionsInFile(dir, "#Include lib.ahk\nglobal Gv<caret>\n").contains("GvLib"));
+    }
+
+    /**
+     * ;@declare-hidden: names of the definitions of a file (functions, classes, globals, members, declared own
+     * properties, also from a pragmas.ahk it includes) are left out of completion in other files; in the own file
+     * they are offered, built-in names never hidden; mistakes in the pragma are marked.
+     */
+    public void testCompletionDeclareHidden() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("ahk").toRealPath();
+        java.nio.file.Files.writeString(dir.resolve("pragmas.ahk"), ";@declare-hidden XPrag*\n");
+        java.nio.file.Files.writeString(dir.resolve("lib.ahk"), String.join("\n",
+                "#Include pragmas.ahk", ";@declare-hidden XHid*, XExact", "global XHidGlobal := 1, XVisGlobal := 2",
+                "XHidFunc() {", "}", "XVisFunc() {", "}", "XExact() {", "}", "XPragFunc() {", "}",
+                "class XHidClass {", "}", "class Box {", "    XHidMethod() {", "    }", "    XVisMethod() {", "    }",
+                "    XHidField := 1", "}", ";@declare-own-property Array.XHidOwn()",
+                ";@declare-own-property Array.XVisOwn()", ""));
+        for (String name : List.of("pragmas.ahk", "lib.ahk")) {
+            com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir.resolve(name));
+        }
+        List<String> free = suggestionsInFile(dir, "#Include lib.ahk\nx := X<caret>\n");
+        assertTrue(free.toString(), free.containsAll(List.of("XVisFunc", "XVisGlobal")));
+        assertFalse(free.toString(), free.contains("XHidFunc") || free.contains("XHidGlobal")
+                || free.contains("XHidClass") || free.contains("XExact") || free.contains("XPragFunc"));
+        List<String> members = suggestionsInFile(dir, "#Include lib.ahk\nobj.X<caret>\n");
+        assertTrue(members.toString(), members.containsAll(List.of("XVisMethod", "XVisOwn")));
+        assertFalse(members.toString(), members.contains("XHidMethod") || members.contains("XHidField")
+                || members.contains("XHidOwn"));
+        List<String> typed = suggestionsInFile(dir,
+                "#Include lib.ahk\n;@declare-type b as Box, a as Array\nb.X<caret>\n");
+        assertFalse(typed.toString(), typed.contains("XHidMethod") || typed.contains("XHidField"));
+        assertEquals("#Include lib.ahk\n;@declare-type b as Box, a as Array\na.XVisOwn()\n",
+                insertedInFile(dir, "#Include lib.ahk\n;@declare-type b as Box, a as Array\na.X<caret>\n"));
+        // in the file of the definition the name is still offered; built-in names are never hidden
+        assertInserted(";@declare-hidden XHid*\nXHidOwnFile() {\n}\nx := XHidO<caret>\n",
+                ";@declare-hidden XHid*\nXHidOwnFile() {\n}\nx := XHidOwnFile(<caret>)\n");
+        assertTrue(suggestions(";@declare-hidden Msg*\nx := Ms<caret>\n").contains("MsgBox"));
+        myFixture.configureByText("b.ahk", ";@declare-hidden _*, <warning descr=\"Invalid pattern.\">*a*</warning>\n"
+                + ";@declare-hidden a <warning descr=\"',' expected.\">b</warning>\n"
+                + "<warning descr=\"Invalid pattern.\">;@declare-hidden</warning>\n");
+        myFixture.checkHighlighting(true, false, false);
     }
 
     public void testFindUsages() throws Exception {
@@ -2558,6 +2691,21 @@ public class AhkPluginTest extends BasePlatformTestCase {
         myFixture.checkHighlighting(true, false, false);
     }
 
+    /** The marker of the deprecated pragma {@code ;@declare-auto-type} is struck out, the pragma still works. */
+    public void testDeclareAutoTypeIsDeprecated() {
+        myFixture.enableInspections(new de.kumpewo.autohotkey.inspection.AhkDeprecatedInspection());
+        String message = AhkBundle.message("pragma.deprecated.auto.type");
+        myFixture.configureByText("a.ahk", String.join("\n",
+                "<warning descr=\"" + message + "\">;@declare-auto-type</warning> Gui*",
+                "  <warning descr=\"" + message + "\">;@Declare-Auto-Type</warning> Map",
+                ";@declare-type win as Gui",
+                "; ;@declare-auto-type Gui*",
+                "x := 1 <warning descr=\"" + message + "\">;@declare-auto-type</warning> Array",
+                ""));
+        myFixture.checkHighlighting(true, false, false);
+        assertColor(AhkColors.AHK_DECLARED_TYPE, ";@declare-auto-type Gui*\nx := §nameEdit\n");
+    }
+
     /**
      * {@code @deprecated} on properties (with accessors, {@code =>}, static) and fields (simple, static, several in
      * one statement): uses after the dot are struck out, reading and writing, the definitions themselves are not.
@@ -2814,6 +2962,49 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertEquals("2:s", localAt("outer() {\n    static s := 0\n    static inner() {\n        return <caret>s\n    }\n}\n"));
         // a global declaration of the outer function applies to the nested function
         assertEquals("-", localAt("outer() {\n    global g\n    inner() {\n        <caret>g := 1\n    }\n}\n"));
+    }
+
+    /** A nested function is known only in the function that directly encloses it, where it hides a global one. */
+    public void testNestedFunctionsKnownOnlyInOuterFunction() {
+        String outer = "outer() {\n    secretFn(a) {\n    }\n    other() {\n        <here>\n    }\n    <inside>\n}\n";
+        // completion: inside the outer function (also in its other nested functions), not outside
+        assertInserted(outer.replace("<here>", "").replace("<inside>", "x := secr<caret>") + "\n",
+                outer.replace("<here>", "").replace("<inside>", "x := secretFn(<caret>)") + "\n");
+        assertInserted(outer.replace("<here>", "x := secr<caret>").replace("<inside>", "") + "\n",
+                outer.replace("<here>", "x := secretFn(<caret>)").replace("<inside>", "") + "\n");
+        String clean = outer.replace("<here>", "").replace("<inside>", "");
+        assertFalse(suggestions(clean + "x := secr<caret>\n").contains("secretFn"));
+        assertFalse(suggestions(clean + "g() {\n    x := secr<caret>\n}\n").contains("secretFn"));
+        // nested in a method: known in the method, neither a method after the dot nor a function outside
+        String method = "class K {\n    M() {\n        helperFn() {\n        }\n        <in>\n    }\n}\n";
+        assertInserted(method.replace("<in>", "x := helperF<caret>"), method.replace("<in>", "x := helperFn(<caret>)"));
+        assertFalse(suggestions(method.replace("<in>", "") + "x := obj.helperF<caret>\n").contains("helperFn"));
+        assertFalse(suggestions(method.replace("<in>", "") + "x := helperF<caret>\n").contains("helperFn"));
+
+        // Ctrl+B: from outside nothing; inside the nested function hides the global one of the same name
+        assertEquals(List.of(), targets(clean + "secret<caret>Fn()\n"));
+        String both = "work(x, y) {\n}\nouter() {\n    work(a) {\n    }\n    <call>\n}\n<top>\n";
+        assertEquals(List.of("work()"), targets(both.replace("<call>", "wo<caret>rk(1)").replace("<top>", "")));
+        PsiElement target = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset()).resolve();
+        assertEquals(myFixture.getFile().getText().indexOf("work(a)"), target.getTextOffset());
+        assertEquals(List.of("work()"), targets(both.replace("<call>", "").replace("<top>", "wo<caret>rk(1, 2)")));
+        target = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset()).resolve();
+        assertEquals(0, target.getTextOffset());
+
+        // parameter info: the nested function inside, the global one outside
+        assertEquals("a | 0", parameterInfo(both.replace("<call>", "work(<caret>)").replace("<top>", "")));
+        assertEquals("x, y | 0", parameterInfo(both.replace("<call>", "").replace("<top>", "work(<caret>)")));
+        assertNull(parameterInfo(clean + "secretFn(<caret>)\n"));
+
+        // rename of the nested function: only the calls inside the outer function
+        myFixture.configureByText("a.ahk", both.replace("<call>", "work(1)").replace("<top>", "work(1, 2)"));
+        PsiElement nested = myFixture.getFile().findElementAt(myFixture.getFile().getText().indexOf("work(a)"));
+        myFixture.renameElement(com.intellij.psi.util.PsiTreeUtil.getParentOfType(nested, de.kumpewo.autohotkey.psi.AhkFunc.class), "job");
+        assertEquals("work(x, y) {\n}\nouter() {\n    job(a) {\n    }\n    job(1)\n}\nwork(1, 2)\n",
+                myFixture.getFile().getText());
+
+        // a name that is only a nested function elsewhere: an assignment makes it a local variable
+        assertEquals("10:secretfn", localAt(clean + "g() {\n    <caret>secretFn := 1\n}\n").toLowerCase());
     }
 
     public void testLocalsCompletion() {
@@ -4523,6 +4714,180 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertEquals(List.of("TestVariante (help)"), targets("x.Test<caret>Variante()\n"));
     }
 
+    // ---------------------------------------------------------------- ;@declare-own-property
+
+    /** Members added at run time: a documented method of Error, a static one, typed and indexed properties of Box. */
+    private static final String DECLARED_PROPERTIES = String.join("\n",
+            "class Box {", "    Open() {", "    }", "}",
+            "class BigBox extends Box {", "}",
+            "class Other {", "    Fill() {", "    }", "}",
+            "/**",
+            " * The error as one line.",
+            " * @param sep text between the parts",
+            " */",
+            ";@declare-own-property Error.ToString(sep := \" / \", count?)",
+            "Error.Prototype.DefineProp(\"ToString\", {call: Error_ToString})",
+            ";@declare-own-property static Error.Make(text)",
+            ";@declare-own-property Box.Content as Other",
+            ";@declare-own-property Box.Item[index]",
+            "/** Not the doc of the function below. */",
+            ";@declare-own-property Box.Close()",
+            "Error_ToString(e, sep := \" / \", count?) {",
+            "    return e.Message",
+            "}",
+            ";@declare-type err as ValueError, b as BigBox",
+            "");
+
+    public void testDeclaredPropertyCompletion() {
+        // instance member of Error, also for a derived class; static members only after the class
+        List<String> err = suggestions(DECLARED_PROPERTIES + "x := err.<caret>\n");
+        assertTrue(err.toString(), err.containsAll(List.of("ToString", "Message")));
+        assertFalse(err.toString(), err.contains("Make") || err.contains("Fill") || err.contains("Content"));
+        List<String> cls = suggestions(DECLARED_PROPERTIES + "x := Error.<caret>\n");
+        assertTrue(cls.toString(), cls.contains("Make"));
+        assertFalse(cls.toString(), cls.contains("ToString"));
+        // own class with base class, typed property
+        List<String> box = suggestions(DECLARED_PROPERTIES + "x := b.<caret>\n");
+        assertTrue(box.toString(), box.containsAll(List.of("Open", "Content", "Item", "Close")));
+        assertFalse(box.toString(), box.contains("ToString"));
+        List<String> content = suggestions(DECLARED_PROPERTIES + "x := b.Content.<caret>\n");
+        assertTrue(content.toString(), content.contains("Fill"));
+        assertFalse(content.toString(), content.contains("Open"));
+        // unknown type: all declared members, like the members of own classes
+        List<String> any = suggestions(DECLARED_PROPERTIES + "x := y.<caret>\n");
+        assertTrue(any.toString(), any.containsAll(List.of("ToString", "Make", "Content", "Item", "Close")));
+    }
+
+    /**
+     * Ctrl+Q on a member of a declared type: the nearest class of the chain that has it wins (declared members and
+     * own methods); without a type an overview whose links lead to declared members and fields without an exception.
+     */
+    public void testDocOfInheritedMemberAndOverviewLinks() {
+        de.kumpewo.autohotkey.documentation.AhkDocumentationProvider provider =
+                new de.kumpewo.autohotkey.documentation.AhkDocumentationProvider();
+        java.util.function.Function<String, String> doc = text -> {
+            myFixture.configureByText("a.ahk", text);
+            PsiElement leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
+            return provider.generateDoc(leaf, leaf);
+        };
+        String declared = String.join("\n", "/** Of the map. */", ";@declare-own-property Map.Dump()",
+                "/** Of any object. */", ";@declare-own-property Object.Dump()",
+                ";@declare-type m as Map, o as Object, a as Array", "");
+        String map = doc.apply(declared + "x := m.Du<caret>mp()\n");
+        assertTrue(map, map.contains("Of the map.") && !map.contains("Object.Dump"));
+        String array = doc.apply(declared + "x := a.Du<caret>mp()\n");
+        assertTrue(array, array.contains("Of any object.") && !array.contains("Map.Dump"));
+        // own methods: an override in the derived class wins, the base class keeps its own
+        String own = String.join("\n", "class Base {", "    /** In Base. */", "    Run() {", "    }", "}",
+                "class Sub extends Base {", "    /** In Sub. */", "    Run() {", "    }", "}",
+                ";@declare-type s as Sub, b as Base", "");
+        String sub = doc.apply(own + "s.R<caret>un()\n");
+        assertTrue(sub, sub.contains("In Sub.") && !sub.contains("Base.Run"));
+        assertTrue(doc.apply(own + "b.R<caret>un()\n").contains("In Base."));
+        // unknown type: overview; following a link computes the external url of the target without an exception
+        String fields = "class A {\n    /** Count of A. */\n    count := 1\n}\nclass B {\n    count := 2\n}\n";
+        for (String[] c : new String[][]{{declared + "x := y.Du<caret>mp()\n", "Of the map."},
+                {fields + "x := y.cou<caret>nt\n", "Count of A."}}) {
+            String overview = doc.apply(c[0]);
+            java.util.regex.Matcher link =
+                    java.util.regex.Pattern.compile("psi_element://(ahkdef:[^\"]+)\"").matcher(overview);
+            assertTrue(overview, link.find());
+            PsiElement target = provider.getDocumentationElementForLink(getPsiManager(), link.group(1),
+                    myFixture.getFile());
+            assertNotNull(overview, target);
+            assertNull(provider.getUrlFor(target, null));
+            assertTrue(provider.generateDoc(target, null).contains(c[1]));
+        }
+    }
+
+    public void testDeclaredPropertyParameterInfoAndDoc() {
+        assertEquals("Error.ToString([sep := \" / \"], [count]) | 1",
+                parameterInfo(DECLARED_PROPERTIES + "err.ToString(\"-\", <caret>)\n"));
+        assertEquals("Error.Make(text) | 0", parameterInfo(DECLARED_PROPERTIES + "Error.Make(<caret>)\n"));
+        de.kumpewo.autohotkey.documentation.AhkDocumentationProvider provider =
+                new de.kumpewo.autohotkey.documentation.AhkDocumentationProvider();
+        java.util.function.Function<String, String> doc = text -> {
+            myFixture.configureByText("a.ahk", text);
+            PsiElement leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
+            return provider.generateDoc(leaf, leaf);
+        };
+        String method = doc.apply(DECLARED_PROPERTIES + "err.ToStr<caret>ing()\n");
+        assertNotNull(method);
+        assertTrue(method, method.contains("Error.ToString([sep := &quot; / &quot;], [count])")
+                && method.contains("The error as one line.") && method.contains("text between the parts"));
+        String content = doc.apply(DECLARED_PROPERTIES + "x := b.Cont<caret>ent\n");
+        assertTrue(content, content.contains("property Box.Content") && content.contains("Type:")
+                && content.contains("Other"));
+        assertTrue(doc.apply(DECLARED_PROPERTIES + "x := Error.Ma<caret>ke(1)\n").contains("static Error.Make(text)"));
+        assertTrue(doc.apply(DECLARED_PROPERTIES + "x := b.It<caret>em[1]\n").contains("property Box.Item[index]"));
+        // Ctrl+Q on the name in the pragma itself
+        myFixture.configureByText("a.ahk", DECLARED_PROPERTIES.replace("Error.ToString(", "Error.ToStr<caret>ing("));
+        PsiElement element = de.kumpewo.autohotkey.documentation.AhkDocumentationProvider.documentationElement(
+                myFixture.getFile(), myFixture.getFile().findElementAt(myFixture.getCaretOffset()),
+                myFixture.getCaretOffset());
+        assertTrue(String.valueOf(element),
+                element instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget);
+        assertTrue(provider.generateDoc(element, null).contains("The error as one line."));
+        // the doc comment before a pragma belongs to the pragma alone, not to the function below it
+        myFixture.configureByText("a.ahk", DECLARED_PROPERTIES);
+        de.kumpewo.autohotkey.psi.AhkFunc function = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(
+                myFixture.getFile(), de.kumpewo.autohotkey.psi.AhkFunc.class).stream()
+                .filter(f -> "Error_ToString".equals(f.getName())).findFirst().orElseThrow();
+        assertNull(de.kumpewo.autohotkey.documentation.AhkDocComment.of(function));
+        // /** + Enter above the pragma: one @param per parameter
+        assertEquals("/**\n * <caret>\n * @param a\n * @param b\n */\n;@declare-own-property Error.Run(a, &b := 1)\n",
+                afterEnter("/**<caret>\n;@declare-own-property Error.Run(a, &b := 1)\n"));
+    }
+
+    public void testDeclaredPropertyNavigation() {
+        assertEquals(List.of("ToString in " + AhkBundle.message("navigation.location.class", "Error")),
+                targets(DECLARED_PROPERTIES + "err.ToStr<caret>ing()\n"));
+        myFixture.configureByText("a.ahk", DECLARED_PROPERTIES + "err.ToStr<caret>ing()\nx := y.ToString(1)\n");
+        PsiReference reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset());
+        PsiElement target = ((com.intellij.psi.PsiPolyVariantReference) reference).multiResolve(false)[0].getElement();
+        assertTrue(String.valueOf(target),
+                target instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget);
+        assertEquals(2, myFixture.findUsages(target).size());
+        assertTrue(new de.kumpewo.autohotkey.navigation.AhkRenameVeto().value(target));
+        // the class names in the pragma are references
+        myFixture.configureByText("a.ahk",
+                DECLARED_PROPERTIES.replace("Box.Content as Other", "B<caret>ox.Content as Other"));
+        PsiElement cls = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset()).resolve();
+        assertTrue(String.valueOf(cls),
+                cls instanceof de.kumpewo.autohotkey.psi.AhkClass c && "Box".equals(c.getName()));
+    }
+
+    public void testDeclaredPropertyWarnings() {
+        myFixture.configureByText("a.ahk", String.join("\n",
+                ";@declare-own-property <warning descr=\"Unknown class.\">Fremd</warning>.x",
+                "<warning descr=\"'Class.name' expected.\">;@declare-own-property</warning>",
+                "<warning descr=\"'Class.name' expected.\">;@declare-own-property Error</warning>",
+                ";@declare-own-property Error.a<warning descr=\"')' expected.\">(</warning>x",
+                ";@declare-own-property Error.b<warning descr=\"Only one property per line.\">,</warning> Error.c",
+                ";@declare-own-property Error.d() <warning descr=\"A method has no declared type.\">as Map</warning>",
+                ";@declare-own-property Error.e as <warning descr=\"Unknown class.\">Fremd</warning>",
+                ";@declare-own-property Error.f <warning descr=\"'as' expected.\">foo</warning>",
+                ";@declare-own-property Error.g <warning descr=\"Class expected.\">as</warning>",
+                "/**",
+                " * @param <warning descr=\"Unknown parameter 'zz'.\">zz</warning> text",
+                " * @param a text",
+                " */",
+                ";@declare-own-property Error.h(a)",
+                ";@declare-own-property static Gui.Edit.Make(x := Map(\"a\", 1))",
+                ""));
+        myFixture.checkHighlighting(true, false, false);
+    }
+
+    public void testDeclaredPropertyFromIncludedFile() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("ahk").toRealPath();
+        java.nio.file.Files.writeString(dir.resolve("lib.ahk"), "/** Adds a line. */\n"
+                + ";@declare-own-property Array.AddLine(text)\n"
+                + "Array.Prototype.DefineProp(\"AddLine\", {call: (a, t) => a.Push(t)})\n");
+        com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir.resolve("lib.ahk"));
+        List<String> list = suggestionsInFile(dir, "#Include lib.ahk\n;@declare-type lines as Array\nlines.<caret>\n");
+        assertTrue(list.toString(), list.containsAll(List.of("AddLine", "Push")));
+    }
+
     // ---------------------------------------------------------------- live templates and file template
 
     /** Abbreviation + Tab with the default values; result with "|" at the caret position. */
@@ -4552,6 +4917,9 @@ public class AhkPluginTest extends BasePlatformTestCase {
         assertEquals("Loop Files \"*.*\", \"F\" {\n    path := A_LoopFileFullPath|\n}\n", template("lf<caret>\n"));
         assertEquals(";@declare-type myVar as ClassName|\n", template("dt<caret>\n"));
         assertEquals(";@declare-member-type ClassName|\n", template("dm<caret>\n"));
+        assertEquals(";@declare-own-property ClassName.myMethod()|\n", template("dop<caret>\n"));
+        assertEquals(";@declare-private _*|\n", template("dp<caret>\n"));
+        assertEquals(";@declare-hidden __impl_*|\n", template("dh<caret>\n"));
         // not in comments and strings
         assertFalse(template("; fn<caret>\n").contains("MyFunction"));
         assertFalse(template("x := \"fn<caret>\"\n").contains("MyFunction"));
@@ -4899,6 +5267,57 @@ public class AhkPluginTest extends BasePlatformTestCase {
         }
     }
 
+    /** {@code <br>} is a hard break: at the end of a line it stays, inside a line it starts a new one (with wrapping). */
+    public void testDocCommentFormatterLineBreakTag() {
+        assertEquals("/**\n * One<br>\n * two three<br>\n * four five\n */",
+                formatDoc("/**\n * One<br>\n * two three<br>four\n * five\n */", null));
+        assertEquals("/**\n * one <br />\n * two\n */", formatDoc("/**\n * one <br />\n * two\n */", null));
+        assertEquals("/**\n * a `x<br>y` b c\n */", formatDoc("/**\n * a `x<br>y` b\n * c\n */", null));
+        assertEquals("/**\n * - item<BR/>\n *   more text\n */", formatDoc("/**\n * - item<BR/>more\n * text\n */", null));
+        // without wrapping the lines stay as written
+        assertEquals("/**\n * a<br>b\n */", formatDoc("/**\n * a<br>b\n */", null, "!WRAP"));
+        // texts of tags: <br> and two spaces end the line
+        String tag = formatDoc("/**\n * @param x first<br>second  \n * third\n * fourth\n */", List.of("x"));
+        assertTrue(tag, tag.contains(" * @param x  first<br>\n *           second  \n *           third fourth\n"));
+    }
+
+    /** "Fill Paragraph" and Ctrl+Q with {@code <br>} as a hard break. */
+    public void testDocCommentLineBreakTagFillAndQuickDoc() {
+        assertFilled("/**\n * one<br>two\n * thr<caret>ee<br>\n * four\n */\nF() {\n}\n",
+                "/**\n * one<br>\n * two three<br>\n * four\n */\nF() {\n}\n");
+        // in line comments <br> is plain text
+        assertFilled("; a<br>b<caret>\n; c\n", "; a<br>b c\n");
+        de.kumpewo.autohotkey.documentation.AhkDocumentationProvider provider =
+                new de.kumpewo.autohotkey.documentation.AhkDocumentationProvider();
+        myFixture.configureByText("a.ahk", "/**\n * One<br>two\n * @param x first<br/>\n *     second\n */\n"
+                + "F(x) {\n}\nF<caret>(1)\n");
+        PsiElement leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset() - 1);
+        String html = provider.generateDoc(leaf, leaf);
+        assertNotNull(html);
+        assertTrue(html, html.matches("(?s).*One<br */?>\\s*two.*"));
+        assertTrue(html, html.matches("(?s).*first<br */?>\\s*second.*"));
+        // two spaces and a backslash at the end of a line are only for the source: no line break, no backslash
+        for (String end : new String[]{"\\", "\\ "}) {
+            myFixture.configureByText("c.ahk", "/**\n * Eins  \n * zwei\n * Drei" + end + "\n * vier\n * ```\n"
+                    + " * code\\\n * ```\n * @param x a" + end + "\n *     b\n */\nF(x) {\n}\nF<caret>(1)\n");
+            leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset() - 1);
+            html = provider.generateDoc(leaf, leaf);
+            assertNotNull(html);
+            assertTrue(html, html.matches("(?s).*Eins\\s*zwei.*"));
+            assertTrue(html, html.matches("(?s).*Drei\\s*vier.*"));
+            assertTrue(html, html.matches("(?s).*a\\s*b.*"));
+            assertTrue(html, html.contains("code\\"));   // code stays
+            assertFalse(html, html.contains("<br"));
+        }
+        assertEquals("a\\\\\nb", de.kumpewo.autohotkey.documentation.AhkOwnDoc.withoutSourceBreaks("a\\\\\nb"));
+        // <br/> as written by the author becomes <br>
+        myFixture.configureByText("d.ahk", "/**\n * One<br/>two\n */\nF(x) {\n}\nF<caret>(1)\n");
+        leaf = myFixture.getFile().findElementAt(myFixture.getCaretOffset() - 1);
+        html = provider.generateDoc(leaf, leaf);
+        assertNotNull(html);
+        assertTrue(html, html.contains("One<br>two"));
+    }
+
     /** "Reformat Code" with the main switch: the doc comments are formatted; without it only aligned. */
     public void testReformatFormatsDocComments() {
         String input = "class K {\n/**\n Opens it.\n     * @param {String} name the name\n */\nOpen(name, force) {\n}\n}\n";
@@ -5040,6 +5459,35 @@ public class AhkPluginTest extends BasePlatformTestCase {
     }
 
     /**
+     * A comment line inside a continued statement keeps its place (often aligned below the comment at the end of the
+     * line before): formatting twice changes nothing, the code lines around it are indented as usual.
+     */
+    public void testFormatCommentLineInContinuationStays() {
+        String[] stable = {
+                "Foo(\"a\"\n        , first\t\t; the first\n                        ; more about it\n        , second)\n",
+                "x := [\n    1,\n                ; aligned\n    2 ]\n",
+                "if (a\n                ; aligned\n        && b)\n    y := 1\n",
+                "x := a +\n; at the start\n        b\n",
+                "f() {\n    x := 1\n            + 2\n        ; deep\n            + 3\n}\n",
+        };
+        for (String text : stable) {
+            assertFormatted(text, text);
+            assertFormatted(myFixture.getEditor().getDocument().getText(), text);
+        }
+        // the code lines are corrected, the comment line stays
+        assertFormatted("Foo(\"a\"\n  , first\t; the first\n             ; more\n , second)\n",
+                "Foo(\"a\"\n        , first\t; the first\n             ; more\n        , second)\n");
+        // comment lines between statements still get the indent of the block
+        assertFormatted("f() {\n            ; note\n    x := 1\n}\n", "f() {\n    ; note\n    x := 1\n}\n");
+        // the indentation is its own token, the comment starts with ";"
+        myFixture.configureByText("a.ahk", "x := a +\n        ; c\n    b\n");
+        com.intellij.psi.PsiElement comment =
+                myFixture.getFile().findElementAt(myFixture.getFile().getText().indexOf(';'));
+        assertNotNull(comment);
+        assertEquals("; c", comment.getText());
+    }
+
+    /**
      * Formats the input like "Reformat Code" (text path) and compares it with the expected text. Before that:
      * the same input formatted through the PSI ({@code CodeStyleManager.reformat(PsiElement)}, used by the previews of
      * the code style page and by refactorings) must give the same text, and its tree must be the one a fresh parse of
@@ -5126,8 +5574,11 @@ public class AhkPluginTest extends BasePlatformTestCase {
                 {";@ignore-next-line<caret>\nSetTimer () => 1, 100\n", "<h1>;@ignore-next-line</h1>",
                         "/extra/ignore-next-line.htm"},
                 {";@declare-private _<caret>*, §*\n", "<h1>;@declare-private</h1>", "/extra/declare-private.htm"},
+                {";@declare-hidden __im<caret>pl_*\n", "<h1>;@declare-hidden</h1>", "/extra/declare-hidden.htm"},
                 {";@declare-member-<caret>type Map\n", "<h1>;@declare-member-type</h1>",
                         "/extra/declare-member-type.htm"},
+                {";@declare-own-prop<caret>erty Error.ToString()\n", "<h1>;@declare-own-property</h1>",
+                        "/extra/declare-own-property.htm"},
                 {";@IGNORE-NEXT-LINE re<caret>ason\nx := 1\n", "<h1>;@ignore-next-line</h1>",
                         "/extra/ignore-next-line.htm"},
         };
@@ -5335,6 +5786,54 @@ public class AhkPluginTest extends BasePlatformTestCase {
                     assertTrue(where, pages.get(resolved).contains("id=\"" + anchor + "\""));
                 }
             }
+        }
+    }
+
+    /**
+     * The sidebar of the manual (styles/content.js): every page loads the script and starts it, and the generated data
+     * files are up to date with the contents (extra.hhc) and the index (extra.hhk).
+     */
+    public void testManualSidebarData() throws Exception {
+        List<String> files = de.kumpewo.autohotkey.documentation.AhkManual.files();
+        if (files.isEmpty()) return;
+        for (String file : List.of("styles/content.js", "styles/dark.css", "styles/source/data_toc.js",
+                "styles/source/data_index.js", "styles/source/data_search.js")) {
+            assertTrue("not listed in extra.hhp: " + file, files.contains(file));
+        }
+        for (String file : files) {
+            if (!file.endsWith(".htm")) continue;
+            String page = resource("/help/" + file);
+            assertTrue(file, page.contains("<script src=\"../styles/content.js\" id=\"content_js\"></script>"));
+            assertTrue(file, page.contains("<body><script>site.init();</script>"));
+        }
+        java.util.regex.Pattern local = java.util.regex.Pattern.compile("<param name=\"Local\" value=\"([^\"]+)\">");
+        String toc = resource("/help/styles/source/data_toc.js");
+        java.util.regex.Matcher m = local.matcher(resource("/help/extra.hhc"));
+        while (m.find()) {
+            String path = m.group(1).replace('\\', '/');
+            assertTrue("data_toc.js out of date (rebuild the CHM file): " + path, toc.contains('"' + path + '"'));
+        }
+        String index = resource("/help/styles/source/data_index.js");
+        m = local.matcher(resource("/help/extra.hhk"));
+        int entries = 0;
+        while (m.find()) {
+            entries++;
+            String path = m.group(1).replace('\\', '/');
+            assertTrue("data_index.js out of date (rebuild the CHM file): " + path, index.contains('"' + path + '"'));
+        }
+        assertEquals("data_index.js out of date (rebuild the CHM file)", entries, index.split("\n  \\[").length - 1);
+        String search = resource("/help/styles/source/data_search.js");
+        for (String file : files) {
+            if (file.endsWith(".htm")) assertTrue("data_search.js out of date: " + file,
+                    search.contains('"' + file.substring(0, file.length() - 4) + '"'));
+        }
+    }
+
+    /** Text of a resource of the plugin (UTF-8); fails if it is missing. */
+    private String resource(String path) throws java.io.IOException {
+        try (java.io.InputStream in = getClass().getResourceAsStream(path)) {
+            assertNotNull("missing: " + path, in);
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
     }
 

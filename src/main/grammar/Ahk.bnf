@@ -504,8 +504,9 @@ literal_expr  ::= NUMBER | STRING | UNCLOSED_STRING | KEYWORD_LITERAL { mixin="d
 ref_expr      ::= IDENTIFIER | KEYWORD_CLASS | <<requiresV21 KEYWORD_THROW>> { mixin="de.kumpewo.autohotkey.psi.AhkReferenceHostMixin" }
 // Dynamic variable name from directly adjacent parts: a%b%  %a%b  x%i%y
 // (old notation, semantically equal to % "a" b %). WITH whitespace before it ("a %b%") it is a concatenation.
+// Inside %...% an adjacent "%" is the end of the deref, never a further piece: in "%m%(k) b %m%" the deref is %m%.
 dyn_ref_expr  ::= (IDENTIFIER | deref_expr) (<<adjacent>> name_piece_)+
-private name_piece_ ::= IDENTIFIER | NUMBER | deref_expr
+private name_piece_ ::= IDENTIFIER | NUMBER | deref_operand_
 // v2 notation: %expression% - the expression may contain a concatenation
 deref_expr    ::= PERCENT <<inDeref expr>> PERCENT      // %name%  (v2 has no modulo operator %)
 paren_expr    ::= L_PAREN CRLF* <<inParens expr_list_>> CRLF* R_PAREN

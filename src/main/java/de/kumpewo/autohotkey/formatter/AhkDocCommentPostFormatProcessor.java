@@ -91,8 +91,9 @@ public final class AhkDocCommentPostFormatProcessor implements PostFormatProcess
             }
             if (end == null) return true;   // not closed
             PsiElement definition = de.kumpewo.autohotkey.documentation.AhkDocComment.documentedDefinition(end);
-            List<String> parameters = definition instanceof de.kumpewo.autohotkey.psi.AhkFunc func
-                    ? de.kumpewo.autohotkey.documentation.AhkDocComment.parameterNames(func) : null;
+            List<String> parameters = definition instanceof de.kumpewo.autohotkey.psi.AhkFunc
+                    || definition instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget
+                    ? de.kumpewo.autohotkey.documentation.AhkDocComment.parameterNames(definition) : null;
             String formatted = AhkDocCommentFormatter.format(comment.toString(), indent, margin, parameters, options);
             if (!formatted.contentEquals(comment)) replacements.add(new Replacement(tokens, formatted));
             return true;

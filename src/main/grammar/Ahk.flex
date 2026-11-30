@@ -246,7 +246,8 @@ SKIP_LINE           = [ \t]* ( ";" [^\r\n]* | "/*" ~"*/" [ \t]* )? {EOL}
           }
 }
 <IN_HS_SECTION> {
-    [ \t]* ";" [^\r\n]*   { return AhkTypes.LINE_COMMENT; }
+    [ \t]+ / ";"          { return com.intellij.psi.TokenType.WHITE_SPACE; }
+    ";" [^\r\n]*          { return AhkTypes.LINE_COMMENT; }
     [ \t]* {CRLF}         { return com.intellij.psi.TokenType.WHITE_SPACE; }
     [ \t]+ / "("          { return com.intellij.psi.TokenType.WHITE_SPACE; }
     {HS_SECTION}          { yybegin(IN_LINE); return AhkTypes.HOTSTRING_TEXT; }
@@ -293,7 +294,10 @@ SKIP_LINE           = [ \t]* ( ";" [^\r\n]* | "/*" ~"*/" [ \t]* )? {EOL}
 // a line that starts with an operator). Line breaks are whitespace here. The whitespace before the
 // code of the continuation line stays for IN_LINE (important for " . ").
 <IN_SKIP_LINES> {
-    [ \t]* ";" [^\r\n]*   { return AhkTypes.LINE_COMMENT; }
+    // Comment line: the indentation is its own token (not part of the comment), so that the formatter can keep it;
+    // otherwise every reformat added one more indent
+    [ \t]+ / ";"          { return com.intellij.psi.TokenType.WHITE_SPACE; }
+    ";" [^\r\n]*          { return AhkTypes.LINE_COMMENT; }
     [ \t]* {CRLF}         { return com.intellij.psi.TokenType.WHITE_SPACE; }
     // Block comment at the start of a skipped line (also indented): continues here afterwards
     [ \t]+ / "/*"         { return com.intellij.psi.TokenType.WHITE_SPACE; }

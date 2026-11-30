@@ -44,6 +44,10 @@ import java.util.Set;
  * {@code static} variables of the enclosing function are shared). A {@code global} declaration in an enclosing
  * function also applies to its nested functions; an assume-global function hides the variables of the functions
  * around it.
+ * <p>
+ * The name of a nested function is known only in the function that directly encloses it, there everywhere (also in
+ * its other nested functions), and it hides a global function of the same name ({@link #nestedFunction}).
+ * Navigation, completion, parameter info and the documentation use this rule.
  */
 public final class AhkLocals {
 
@@ -88,8 +92,8 @@ public final class AhkLocals {
         final Set<String> globals = new HashSet<>();
         /** Assigned names (assignment, ++/--, &amp;, for, catch ... as) and their first identifier. */
         final Map<String, PsiElement> assigned = new LinkedHashMap<>();
-        /** Names of the functions nested directly in the scope. */
-        final Set<String> functions = new HashSet<>();
+        /** The functions nested directly in the scope, by name (the first one of a name). */
+        final Map<String, AhkFunc> functions = new LinkedHashMap<>();
         /** "global" alone: assume-global. */
         boolean assumeGlobal;
         /** "static" alone: assume-static. */
@@ -146,14 +150,14 @@ public final class AhkLocals {
         if (definition != null) return new Local(scope, key, definition, true);
         definition = own.declared.get(key);
         if (definition != null) return new Local(scope, key, definition, false);
-        if (own.globals.contains(key) || own.functions.contains(key)) return null;
+        if (own.globals.contains(key) || own.functions.containsKey(key)) return null;
 
         boolean globalMode = own.assumeGlobal;
         if (!own.assumeGlobal) {
             boolean staticOnly = own.isStatic;
             for (PsiElement outer = scopeOf(scope); outer != null; outer = scopeOf(outer)) {
                 Info info = info(outer);
-                if (info.globals.contains(key) || info.functions.contains(key)) return null;
+                if (info.globals.contains(key) || info.functions.containsKey(key)) return null;
                 Local shared = staticOnly ? sharedStatic(outer, info, key, name) : shared(outer, info, key, name);
                 if (shared != null) return shared;
                 if (info.assumeGlobal) {
@@ -217,6 +221,58 @@ public final class AhkLocals {
         return result;
     }
 
+    /**
+     * Is the element a nested function: a function definition inside a function, method, accessor, property or
+     * fat-arrow function (not a function definition expression)? Its name is known only in the function that
+     * directly encloses it ({@link #nestedFunction}).
+     */
+    public static boolean isNestedFunction(@Nullable PsiElement element) {
+        return element instanceof AhkFunc func && !AhkDefinitions.isFunctionExpression(func) && scopeOf(func) != null;
+    }
+
+    /**
+     * The nested function that {@code name} names at {@code place}, or {@code null}. A nested function is known
+     * anywhere in the function that directly encloses it, also in its other nested functions, and there it hides a
+     * global function of the same name ("Nested Functions" in {@code Functions.htm}). The search goes from the
+     * innermost scope outward; a parameter or a {@code local}, {@code static} or {@code global} declaration of the
+     * name on the way ends it.
+     */
+    public static @Nullable AhkFunc nestedFunction(@NotNull String name, @NotNull PsiElement place) {
+        String key = key(name);
+        for (PsiElement scope = scopeOf(place); scope != null; scope = scopeOf(scope)) {
+            Info info = info(scope);
+            AhkFunc func = info.functions.get(key);
+            if (func != null) return isNestedFunction(func) ? func : null;
+            if (info.parameters.containsKey(key) || info.declared.containsKey(key) || info.globals.contains(key)) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** The nested functions known at {@code place} ({@link #nestedFunction}), the innermost first; each name once. */
+    public static @NotNull List<AhkFunc> visibleNestedFunctions(@NotNull PsiElement place) {
+        List<AhkFunc> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (PsiElement scope = scopeOf(place); scope != null; scope = scopeOf(scope)) {
+            for (Map.Entry<String, AhkFunc> entry : info(scope).functions.entrySet()) {
+                if (seen.add(entry.getKey()) && isNestedFunction(entry.getValue())
+                        && nestedFunction(entry.getKey(), place) == entry.getValue()) {
+                    result.add(entry.getValue());
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Is the function known by its name at {@code place}: a function that is not nested ({@link #isNestedFunction})
+     * everywhere, a nested function only where {@link #nestedFunction} finds it.
+     */
+    public static boolean isKnownAt(@NotNull AhkFunc func, @NotNull PsiElement place) {
+        return !isNestedFunction(func) || func.getName() != null && nestedFunction(func.getName(), place) == func;
+    }
+
     /** All identifiers that name the local variable (definition and uses), in the order of the text. */
     public static @NotNull List<PsiElement> occurrences(@NotNull Local local) {
         List<PsiElement> result = new ArrayList<>();
@@ -263,7 +319,9 @@ public final class AhkLocals {
         for (PsiElement child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
             if (child instanceof AhkParameterList || child instanceof AhkIndexParameterList) continue;
             if (isScope(child)) {
-                if (child instanceof AhkFunc func && func.getName() != null) info.functions.add(key(func.getName()));
+                if (child instanceof AhkFunc func && func.getName() != null) {
+                    info.functions.putIfAbsent(key(func.getName()), func);
+                }
                 continue;
             }
             if (child instanceof AhkClass) continue;
@@ -323,8 +381,9 @@ public final class AhkLocals {
     }
 
     /**
-     * Is the name a built-in function or class, or a function or class (outside of classes) of the file or of a file
-     * it includes? In v2.1 files one of the module of {@code context} or one it imports.
+     * Is the name a built-in function or class, or a function or class (outside of classes, not nested in a
+     * function) of the file or of a file it includes? In v2.1 files one of the module of {@code context} or one it
+     * imports.
      */
     private static boolean isFunctionOrClass(String name, PsiElement context) {
         var role = AhkNames.of(context).nonMember(name);
@@ -342,7 +401,10 @@ public final class AhkLocals {
         return ownFunctionsAndClasses(file).contains(key(name));
     }
 
-    /** Names of the functions and classes outside of classes in the file and the files it includes (lower case). */
+    /**
+     * Names of the functions and classes outside of classes in the file and the files it includes, without nested
+     * functions (lower case).
+     */
     private static Set<String> ownFunctionsAndClasses(PsiFile file) {
         return CachedValuesManager.getCachedValue(file, () -> {
             Set<String> names = new HashSet<>();
@@ -351,7 +413,9 @@ public final class AhkLocals {
             files.addAll(AhkInclude.visibleFiles(file));
             for (PsiFile f : files) {
                 for (AhkFunc func : PsiTreeUtil.findChildrenOfType(f, AhkFunc.class)) {
-                    if (func.getName() != null && AhkDefinitions.ownerClass(func) == null) names.add(key(func.getName()));
+                    if (func.getName() != null && AhkDefinitions.ownerClass(func) == null && !isNestedFunction(func)) {
+                        names.add(key(func.getName()));
+                    }
                 }
                 for (AhkClass cls : PsiTreeUtil.findChildrenOfType(f, AhkClass.class)) {
                     if (cls.getName() != null && AhkDefinitions.ownerClass(cls) == null) names.add(key(cls.getName()));

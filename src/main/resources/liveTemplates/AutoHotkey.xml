@@ -157,6 +157,19 @@
     <variable name="CLASS" expression="" defaultValue="&quot;ClassName&quot;" alwaysStopAt="true"/>
     <context><option name="AUTOHOTKEY_CODE" value="true"/></context>
   </template>
+  <template name="dop" value=";@declare-own-property $CLASS$.$NAME$()$END$" resource-bundle="messages.AhkBundle" key="livetemplate.dop" toReformat="false" toShortenFQNames="false">
+    <variable name="CLASS" expression="" defaultValue="&quot;ClassName&quot;" alwaysStopAt="true"/>
+    <variable name="NAME" expression="" defaultValue="&quot;myMethod&quot;" alwaysStopAt="true"/>
+    <context><option name="AUTOHOTKEY_CODE" value="true"/></context>
+  </template>
+  <template name="dp" value=";@declare-private $PATTERN$$END$" resource-bundle="messages.AhkBundle" key="livetemplate.dp" toReformat="false" toShortenFQNames="false">
+    <variable name="PATTERN" expression="" defaultValue="&quot;_*&quot;" alwaysStopAt="true"/>
+    <context><option name="AUTOHOTKEY_CODE" value="true"/></context>
+  </template>
+  <template name="dh" value=";@declare-hidden $PATTERN$$END$" resource-bundle="messages.AhkBundle" key="livetemplate.dh" toReformat="false" toShortenFQNames="false">
+    <variable name="PATTERN" expression="" defaultValue="&quot;__impl_*&quot;" alwaysStopAt="true"/>
+    <context><option name="AUTOHOTKEY_CODE" value="true"/></context>
+  </template>
   <template name="ign" value=";@ignore-next-line $REASON$" resource-bundle="messages.AhkBundle" key="livetemplate.ign" toReformat="false" toShortenFQNames="false">
     <variable name="REASON" expression="" defaultValue="" alwaysStopAt="true"/>
     <context><option name="AUTOHOTKEY_CODE" value="true"/></context>

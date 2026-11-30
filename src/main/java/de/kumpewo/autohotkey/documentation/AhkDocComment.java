@@ -156,8 +156,8 @@ public final class AhkDocComment {
     }
 
     /**
-     * Doc comment of a function, method, class, property ({@link AhkClassProperty}) or field ({@link AhkFieldTarget})
-     * (cached until the next PSI change), {@code null} = none.
+     * Doc comment of a function, method, class, property ({@link AhkClassProperty}), field ({@link AhkFieldTarget}) or
+     * member declared with {@code ;@declare-own-property} (cached until the next PSI change), {@code null} = none.
      */
     public static @Nullable AhkDocComment of(@Nullable PsiElement definition) {
         PsiElement documented = documented(definition);
@@ -169,12 +169,15 @@ public final class AhkDocComment {
 
     /**
      * The element the doc comment stands directly before: the definition itself, for a field the statement in the
-     * class body that declares it ({@code /** ... *}{@code /} before {@code a := 1, b := 2} documents both names);
-     * {@code null} for other elements.
+     * class body that declares it ({@code /** ... *}{@code /} before {@code a := 1, b := 2} documents both names), for
+     * a member declared with {@code ;@declare-own-property} the pragma comment; {@code null} for other elements.
      */
     private static @Nullable PsiElement documented(@Nullable PsiElement definition) {
         if (definition instanceof AhkFunc || definition instanceof AhkClass || definition instanceof AhkClassProperty) {
             return definition;
+        }
+        if (definition instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget declared) {
+            return declared.property().comment();
         }
         if (!(definition instanceof AhkFieldTarget target)) return null;
         PsiElement statement = target.identifier();
@@ -196,6 +199,19 @@ public final class AhkDocComment {
         return result;
     }
 
+    /**
+     * Parameter names of a definition for the check and completion of {@code @param}: a function or method, a
+     * property with parameters, a member declared with {@code ;@declare-own-property}; empty for others.
+     */
+    public static @NotNull List<String> parameterNames(@Nullable PsiElement definition) {
+        if (definition instanceof AhkFunc func) return parameterNames(func);
+        if (definition instanceof AhkClassProperty property) return parameterNames(property);
+        if (definition instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget declared) {
+            return declared.property().parameterNames();
+        }
+        return List.of();
+    }
+
     /** Parameter names of the function (as written, without {@code &}), for the check of {@code @param}. */
     public static @NotNull List<String> parameterNames(@NotNull AhkFunc func) {
         List<String> result = new ArrayList<>();
@@ -207,12 +223,20 @@ public final class AhkDocComment {
     }
 
     /**
-     * The function, method, class or property documented by the comment whose last token ({@code *}{@code /}) is
-     * {@code commentEnd}, or {@code null} (no definition directly after it; also for fields).
+     * The function, method, class, property or member declared with {@code ;@declare-own-property}
+     * ({@link de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget}) documented by the comment whose last token
+     * ({@code *}{@code /}) is {@code commentEnd}, or {@code null} (no definition directly after it; also for fields).
      */
     public static @Nullable PsiElement documentedDefinition(@NotNull PsiElement commentEnd) {
         PsiElement next = PsiTreeUtil.nextLeaf(commentEnd);
         while (next != null && isSpace(next)) next = PsiTreeUtil.nextLeaf(next);
+        var declared = de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget.of(next);
+        if (declared != null) {
+            Source source = source(declared.property().comment());
+            boolean before = source != null
+                    && source.offset() + source.text().length() == commentEnd.getTextRange().getEndOffset();
+            return before ? declared : null;
+        }
         PsiElement definition = PsiTreeUtil.getParentOfType(next, AhkFunc.class, AhkClass.class,
                 AhkClassProperty.class);
         if (definition == null || PsiTreeUtil.prevLeaf(definition) == null) return null;
@@ -235,12 +259,14 @@ public final class AhkDocComment {
      * The block comment before the definition: skips whitespace and line breaks (at most one) backwards, and lines
      * with a pragma ({@code ;@declare-member-type ...}) in between, then collects the consecutive BLOCK_COMMENT
      * tokens (the lexer splits a block comment into several). Must start with {@code /**} and end with
-     * {@code *}{@code /}.
+     * {@code *}{@code /}. A {@code ;@declare-own-property} line in between ends the search: the doc comment before it
+     * belongs to that pragma alone.
      */
     private static @Nullable Source source(PsiElement definition) {
         PsiElement leaf = PsiTreeUtil.prevLeaf(definition);
         int lineBreaks = 0;
         while (leaf != null && (isSpace(leaf) || isPragmaLine(leaf))) {
+            if (de.kumpewo.autohotkey.types.AhkDeclaredProperties.isMarker(leaf)) return null;
             if (isPragmaLine(leaf)) {
                 lineBreaks = 0;
             } else {

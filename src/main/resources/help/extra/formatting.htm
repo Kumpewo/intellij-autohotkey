@@ -5,8 +5,9 @@
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
 </head>
-<body>
+<body><script>site.init();</script>
 
 <h1>Formatting and case adjustment</h1>
 
@@ -28,6 +29,7 @@ values := [
   <li>sets the spaces around operators, after commas and inside brackets according to the settings;</li>
   <li>limits the number of consecutive blank lines;</li>
   <li>indents block comments like the code around them; in a <a href="doc-comments.htm">doc comment</a> the lines starting with <code>*</code> follow the first line.</li>
+  <li>leaves a <code>;</code> comment on a line of its own inside a continued statement (between a line and its continuation line, also inside brackets) where it is: comments aligned below the comment at the end of the line before keep their place. Between statements comment lines get the indent of the block.</li>
 </ul>
 <p>It never adds or removes line breaks, because the end of a line ends a statement in AutoHotkey. It never changes the space before <code>(</code> or <code>[</code> of a call either: <code>f (x)</code> is a concatenation of <code>f</code> and <code>(x)</code>, not a call. Files with a syntax error are formatted as far as possible; files for another AutoHotkey version are not formatted at all.</p>
 <p class="warning"><strong>Note:</strong> Lines the plugin's parser does not understand (see <a href="validate.htm#Accepted">accepted syntax errors</a>) may be changed in a way that changes their meaning. Check them after formatting, or exclude them with a selection.</p>
@@ -116,8 +118,8 @@ If WinExist("ahk_class Notepad") and A_Index > 1
 
 <h2 id="FillParagraph">Line width and Fill Paragraph</h2>
 <p>The width for comments is <em>Hard wrap at</em> on the tab <em>Wrapping and Braces</em> of the code style page; without a value there, the one under <em>Settings &gt; Editor &gt; Code Style &gt; General</em> applies (default 120). Code is never wrapped, because the end of a line ends a statement.</p>
-<p><em>Edit &gt; Fill Paragraph</em> joins and wraps the paragraph at the caret: in <code>;</code> comments, block comments and <a href="doc-comments.htm">doc comments</a> on lines of their own. It ends at blank lines and where the indentation changes; every list item and every tag is a paragraph of its own. Directives (<code>;@...</code>), separator lines, headings, tables, code blocks and <code>@example</code> stay as they are.</p>
-<p>Never changed: the code of <code>@example</code>, Markdown code blocks (<code>```</code> or indented by 4), headings, tables and the end of a line with a hard break (two spaces or a backslash). A list item is wrapped with its further lines below its text. Words are never split, so a long URL may go past the margin, and a word that would change the meaning at the start of a line (<code>@tag</code>, <code>-</code>, <code>#</code>, <code>1.</code>) stays at the end of the line before. Blank lines between paragraphs are kept (several become one); blank lines between tags follow the switches above.</p>
+<p><em>Edit &gt; Fill Paragraph</em> joins and wraps the paragraph at the caret: in <code>;</code> comments, block comments and <a href="doc-comments.htm">doc comments</a> on lines of their own. It ends at blank lines and where the indentation changes; every list item and every tag is a paragraph of its own. Directives (<code>;@...</code>), separator lines, headings, tables, code blocks and <code>@example</code> stay as they are. In doc comments a <code>&lt;br&gt;</code> ends the line as in <em>Reformat Code</em>.</p>
+<p>Never changed: the code of <code>@example</code>, Markdown code blocks (<code>```</code> or indented by 4), headings, tables and the end of a line with a hard break (two spaces, a backslash or <code>&lt;br&gt;</code>, also in the texts of tags). A <code>&lt;br&gt;</code> inside a line (not in a code span) also ends the line, so the comment looks in the source as in <em>Ctrl+Q</em>. A list item is wrapped with its further lines below its text. Words are never split, so a long URL may go past the margin, and a word that would change the meaning at the start of a line (<code>@tag</code>, <code>-</code>, <code>#</code>, <code>1.</code>) stays at the end of the line before. Blank lines between paragraphs are kept (several become one); blank lines between tags follow the switches above.</p>
 
 <h2 id="Related">Related</h2>
 <p><a href="index.htm">Plugin manual</a>, <a href="settings.htm">Settings</a>, <a href="templates.htm">Live templates</a>, <a href="doc-comments.htm">Doc comments</a></p>

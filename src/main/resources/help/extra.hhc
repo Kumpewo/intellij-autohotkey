@@ -113,18 +113,23 @@
       <param name="ImageNumber" value="11">
     </object>
     <li><object type="text/sitemap">
-      <param name="Name" value=";@declare-auto-type">
-      <param name="Local" value="extra\declare-auto-type.htm">
-      <param name="ImageNumber" value="11">
-    </object>
-    <li><object type="text/sitemap">
       <param name="Name" value=";@declare-member-type">
       <param name="Local" value="extra\declare-member-type.htm">
       <param name="ImageNumber" value="11">
     </object>
     <li><object type="text/sitemap">
+      <param name="Name" value=";@declare-own-property">
+      <param name="Local" value="extra\declare-own-property.htm">
+      <param name="ImageNumber" value="11">
+    </object>
+    <li><object type="text/sitemap">
       <param name="Name" value=";@declare-private">
       <param name="Local" value="extra\declare-private.htm">
+      <param name="ImageNumber" value="11">
+    </object>
+    <li><object type="text/sitemap">
+      <param name="Name" value=";@declare-hidden">
+      <param name="Local" value="extra\declare-hidden.htm">
       <param name="ImageNumber" value="11">
     </object>
     <li><object type="text/sitemap">

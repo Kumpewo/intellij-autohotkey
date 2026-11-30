@@ -18,9 +18,11 @@ import java.util.regex.Pattern;
  * <p>
  * The description is Markdown: blank lines separate paragraphs (several become one), the lines of a paragraph may be
  * joined and wrapped. Never changed: {@code @example}, code blocks (fenced or indented), headings, tables, the end of a
- * line with a hard break (two spaces or a backslash). A list item is wrapped with its continuation lines below its
- * text. Words are never split (an url may go past the margin), and a word that would change the meaning at the start
- * of a line ({@code @tag}, {@code -}, {@code #}, {@code 1.} ...) stays at the end of the line before.
+ * line with a hard break (two spaces, a backslash or {@code <br>}). With wrapping, a {@code <br>} inside a line (not in
+ * a code span) also ends the line. A list item is wrapped with its continuation lines below its text. The texts of the
+ * tags keep their hard breaks in the same way. Words are never split (an url may go past the margin), and a word that
+ * would change the meaning at the start of a line ({@code @tag}, {@code -}, {@code #}, {@code 1.}, {@code <br>} ...)
+ * stays at the end of the line before.
  */
 public final class AhkDocCommentFormatter {
 
@@ -75,7 +77,16 @@ public final class AhkDocCommentFormatter {
     private static final Pattern TAG = Pattern.compile("^@([A-Za-z]+)(?=\\s|$)");
     private static final Pattern LIST_ITEM = Pattern.compile("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$");
     /** Words that would change the meaning of the Markdown at the start of a line. */
-    private static final Pattern LINE_START_WORD = Pattern.compile("^(@.*|[-*+>]|\\d+[.)]|#+.*|\\|.*|```.*|~~~.*|=+|-+)$");
+    private static final Pattern LINE_START_WORD = Pattern.compile(
+            "^(@.*|[-*+>]|\\d+[.)]|#+.*|\\|.*|```.*|~~~.*|=+|-+|(?i:<br\\s*/?>.*|<br)|/>.*)$");
+    /** An HTML line break ({@code <br>}, {@code <br/>}, {@code <br />}). */
+    private static final Pattern BR = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
+    /** An HTML line break at the end of a line. */
+    private static final Pattern BR_END = Pattern.compile("<br\\s*/?>\\s*$", Pattern.CASE_INSENSITIVE);
+
+    /** Words of the text up to a hard break, and the marker written behind the last one ("  " or ""). */
+    private record Segment(List<String> words, String marker) {
+    }
 
     private AhkDocCommentFormatter() {
     }
@@ -172,7 +183,8 @@ public final class AhkDocCommentFormatter {
                 rest = space < 0 ? "" : rest.substring(space).strip();
                 if (current.name.isEmpty()) current.name = null;
             }
-            current.lines.add(rest);
+            // two spaces at the end are a hard break
+            current.lines.add(!rest.isEmpty() && line.endsWith("  ") ? rest + "  " : rest);
         }
         // leading and trailing blank lines of every section are not text
         for (Block block : blocks) {
@@ -310,7 +322,7 @@ public final class AhkDocCommentFormatter {
     /**
      * Lines of a tag: {@code head} ({@code @param name  }) with the text after it, continuation lines below the text
      * (or indented by 4 with {@code indentContinuation}); {@code ownLine}: the text starts in the next line,
-     * indented by 4. Paragraphs of the text are separated by a blank line.
+     * indented by 4. Paragraphs of the text are separated by a blank line; a hard break ends a line.
      */
     private static List<String> tagText(String head, List<String> lines, int width, Options options, boolean ownLine) {
         List<String> out = new ArrayList<>();
@@ -328,15 +340,21 @@ public final class AhkDocCommentFormatter {
         boolean firstLine = true;
         for (List<String> paragraph : paragraphs(lines)) {
             if (!firstLine) out.add("");
-            List<List<String>> units = options.preserveLineFeeds() || !options.wrap()
-                    ? paragraph.stream().map(List::of).toList() : List.of(paragraph);
-            for (List<String> unit : units) {
+            List<Segment> units;
+            if (!options.wrap()) {
+                units = paragraph.stream().map(line -> new Segment(List.of(line), "")).toList();   // as written
+            } else if (options.preserveLineFeeds()) {
+                units = paragraph.stream().flatMap(line -> segments(List.of(line)).stream()).toList();
+            } else {
+                units = segments(paragraph);
+            }
+            for (Segment unit : units) {
                 String prefix = firstLine ? firstPrefix : continuation;
                 List<String> wrapped = options.wrap()
-                        ? wrap(words(unit), width - prefix.length(), width - continuation.length())
-                        : List.of(String.join(" ", unit.stream().map(String::strip).toList()));
+                        ? wrap(unit.words(), width - prefix.length(), width - continuation.length()) : unit.words();
                 for (int k = 0; k < wrapped.size(); k++) {
-                    out.add((k == 0 ? prefix : continuation) + wrapped.get(k));
+                    out.add((k == 0 ? prefix : continuation) + wrapped.get(k)
+                            + (k == wrapped.size() - 1 ? unit.marker() : ""));
                 }
                 firstLine = false;
             }
@@ -344,7 +362,7 @@ public final class AhkDocCommentFormatter {
         return out;
     }
 
-    /** The lines split at blank lines (each line stripped). */
+    /** The lines split at blank lines (each line stripped, but two spaces of a hard break stay). */
     private static List<List<String>> paragraphs(List<String> lines) {
         List<List<String>> result = new ArrayList<>();
         List<String> current = new ArrayList<>();
@@ -353,7 +371,7 @@ public final class AhkDocCommentFormatter {
                 if (!current.isEmpty()) result.add(current);
                 current = new ArrayList<>();
             } else {
-                current.add(line.strip());
+                current.add(line.strip() + (hardBreak(line) ? hardBreakMarker(line) : ""));
             }
         }
         if (!current.isEmpty()) result.add(current);
@@ -396,21 +414,23 @@ public final class AhkDocCommentFormatter {
                     unit.add(line);
                 }
                 i++;
-                boolean broken = hardBreak(line);
-                while (!broken && !options.preserveLineFeeds() && i < lines.size()) {
+                while (!options.preserveLineFeeds() && i < lines.size()) {
                     String next = lines.get(i);
                     if (next.isBlank() || isVerbatim(next) || LIST_ITEM.matcher(next).matches()
                             || next.strip().startsWith("```") || next.strip().startsWith("~~~")) break;
                     unit.add(next);
-                    broken = hardBreak(next);
                     i++;
                 }
-                String marker = broken ? hardBreakMarker(unit.get(unit.size() - 1)) : "";
+                // every hard break ends a line; the lines after it stay below the text of a list item
                 String continuation = " ".repeat(prefix.length());
-                List<String> wrapped = wrap(words(unit), width - prefix.length(), width - continuation.length());
-                for (int k = 0; k < wrapped.size(); k++) {
-                    String text = (k == 0 ? prefix : continuation) + wrapped.get(k);
-                    out.add(k == wrapped.size() - 1 ? text + marker : text);
+                String start = prefix;
+                for (Segment segment : segments(unit)) {
+                    List<String> wrapped = wrap(segment.words(), width - start.length(), width - continuation.length());
+                    for (int k = 0; k < wrapped.size(); k++) {
+                        String text = (k == 0 ? start : continuation) + wrapped.get(k);
+                        out.add(k == wrapped.size() - 1 ? text + segment.marker() : text);
+                    }
+                    start = continuation;
                 }
             }
         }
@@ -424,23 +444,58 @@ public final class AhkDocCommentFormatter {
         return line.startsWith("    ") || line.startsWith("\t") || trimmed.startsWith("#") || trimmed.startsWith("|");
     }
 
-    /** Ends the line with a hard break (two spaces or a backslash)? */
+    /** Ends the line with a hard break (two spaces, a backslash or {@code <br>})? */
     private static boolean hardBreak(String line) {
-        return line.endsWith("  ") && !line.isBlank() || line.endsWith("\\");
+        return line.endsWith("  ") && !line.isBlank() || line.endsWith("\\") || BR_END.matcher(line).find();
     }
 
-    /** The hard break at the end of the line ("  " or "\"). */
+    /** What is written behind the last word of a hard break: "  ", or "" (the backslash or tag stays at its word). */
     private static String hardBreakMarker(String line) {
-        return line.endsWith("\\") ? "" : "  ";
+        return line.endsWith("\\") || BR_END.matcher(line).find() ? "" : "  ";
     }
 
-    /** The words of the lines (a trailing backslash of a hard break stays at its word). */
-    private static List<String> words(List<String> lines) {
-        List<String> result = new ArrayList<>();
+    /**
+     * The words of the lines, split at every hard break: at the end of a line and after a {@code <br>} inside a line.
+     */
+    private static List<Segment> segments(List<String> lines) {
+        List<Segment> result = new ArrayList<>();
+        List<String> words = new ArrayList<>();
         for (String line : lines) {
-            for (String word : line.strip().split("\\s+")) if (!word.isEmpty()) result.add(word);
+            List<String> parts = splitAtBreaks(line);
+            for (int p = 0; p < parts.size(); p++) {
+                for (String word : parts.get(p).strip().split("\\s+")) if (!word.isEmpty()) words.add(word);
+                boolean last = p == parts.size() - 1;
+                if ((!last || hardBreak(line)) && !words.isEmpty()) {
+                    result.add(new Segment(words, last ? hardBreakMarker(line) : ""));
+                    words = new ArrayList<>();
+                }
+            }
         }
+        if (!words.isEmpty()) result.add(new Segment(words, ""));
         return result;
+    }
+
+    /**
+     * The line split behind every {@code <br>} that is followed by more text and is not in a code span
+     * ({@code `...`}); each part but the last ends with its tag. Without such a tag: the line alone.
+     */
+    static @NotNull List<String> splitAtBreaks(@NotNull String line) {
+        List<String> parts = new ArrayList<>();
+        Matcher m = BR.matcher(line);
+        int from = 0;
+        while (m.find()) {
+            if (line.substring(0, m.start()).chars().filter(c -> c == '`').count() % 2 != 0) continue;
+            if (line.substring(m.end()).isBlank()) break;
+            parts.add(line.substring(from, m.end()));
+            from = m.end();
+        }
+        parts.add(line.substring(from));
+        return parts;
+    }
+
+    /** Ends the line with a {@code <br>}? */
+    static boolean endsWithBreakTag(@NotNull String line) {
+        return BR_END.matcher(line).find();
     }
 
     /**

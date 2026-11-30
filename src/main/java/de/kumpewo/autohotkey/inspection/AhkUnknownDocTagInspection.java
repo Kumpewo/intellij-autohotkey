@@ -40,8 +40,8 @@ public class AhkUnknownDocTagInspection extends LocalInspectionTool {
     private static final int MAX_DISTANCE = 2;
 
     /**
-     * Checks the doc comments of functions, methods, classes, properties and fields; a comment in front of a field
-     * statement with several names is checked once.
+     * Checks the doc comments of functions, methods, classes, properties, fields and members declared with
+     * {@code ;@declare-own-property}; a comment in front of a field statement with several names is checked once.
      */
     @Override
     public @NotNull PsiElementVisitor buildVisitor(@NotNull ProblemsHolder holder, boolean isOnTheFly) {
@@ -56,6 +56,9 @@ public class AhkUnknownDocTagInspection extends LocalInspectionTool {
                     for (AhkDefinitions.Field field : AhkDefinitions.fields(cls)) {
                         check(new AhkFieldTarget(field), holder, checked);
                     }
+                } else {
+                    var declared = de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget.of(element);
+                    if (declared != null) check(declared, holder, checked);
                 }
             }
         };

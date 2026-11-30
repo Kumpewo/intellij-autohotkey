@@ -31,12 +31,20 @@ public class AhkDocCommentAnnotator implements Annotator {
         if (element instanceof AhkFile file) checkComments(file, holder);
     }
 
-    /** Warnings for unknown parameters and classes in the doc comments of all functions, methods and classes. */
+    /**
+     * Warnings for unknown parameters and classes in the doc comments of all functions, methods, classes and members
+     * declared with {@code ;@declare-own-property}.
+     */
     private static void checkComments(PsiFile file, AnnotationHolder holder) {
-        for (PsiElement definition : PsiTreeUtil.findChildrenOfAnyType(file, AhkFunc.class, AhkClass.class)) {
+        List<PsiElement> definitions = new ArrayList<>(PsiTreeUtil.findChildrenOfAnyType(file, AhkFunc.class,
+                AhkClass.class));
+        for (var property : de.kumpewo.autohotkey.types.AhkDeclaredProperties.inFile(file)) {
+            definitions.add(new de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget(property));
+        }
+        for (PsiElement definition : definitions) {
             AhkDocComment doc = AhkDocComment.of(definition);
             if (doc == null) continue;
-            List<String> names = definition instanceof AhkFunc func ? AhkDocComment.parameterNames(func) : List.of();
+            List<String> names = definition instanceof AhkClass ? List.of() : AhkDocComment.parameterNames(definition);
             List<AhkDocComment.Type> types = new ArrayList<>();
             for (AhkDocComment.Param param : doc.params()) {
                 if (names.stream().noneMatch(param.name()::equalsIgnoreCase)) {

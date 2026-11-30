@@ -1,6 +1,8 @@
-; Signatures for the parameter info (Ctrl+P). Generated from help/docs/lib/*.htm (<pre class="Syntax">
-; <span class="func">), only names from functions/classes/directives.txt. As of 2026-11-08.
-; Format: Name Param1, [optional], ... One line per form; ";" = comment.
+; Signatures for the parameter info (Ctrl+P) of built-in functions, directives and classes. Maintained by hand
+; (first generated from help/docs/lib/*.htm on 2026-11-08, never regenerated). Format: Name Param1, [optional], ...
+; One line per form; ";" = comment. A line that differs from the syntax lines of the help ends with "; manual".
+; A built-in class without a line gets the forms of its static Call from method-signatures.txt (Error, Gui, Map
+; ...); a line here wins.
 
 #ClipboardTimeout Milliseconds
 #DllLoad [FileOrDirName]
@@ -99,7 +101,7 @@ DirDelete DirName, [Recurse]
 DirExist FilePattern
 DirMove Source, Dest, [OverwriteOrRename]
 DirSelect [StartingFolder], [Options], [Prompt]
-DllCall [DllFile\]Function, [Type1], [Arg1], [Type2], [Arg2], ["CDecl ReturnType"]
+DllCall [DllFile\]Function, [Type1], [Arg1], [Type2], [Arg2], ["CDecl ReturnType"] ; manual
 Download URL, Filename
 DriveEject [Drive]
 DriveGetCapacity Path
@@ -127,7 +129,6 @@ EnvSet EnvVar, [Value]
 Exit [ExitCode]
 ExitApp [ExitCode]
 Exp N
-File
 FileAppend Text, [Filename], [Options]
 FileCopy SourcePattern, DestPattern, [Overwrite]
 FileCreateShortcut Target, LinkFile, [WorkingDir], [Args], [Description], [IconFile], [ShortcutKey], [IconNumber], [RunState]
@@ -156,20 +157,19 @@ GetKeyName KeyName
 GetKeySC KeyName
 GetKeyState KeyName, [Mode]
 GetKeyVK KeyName
-GetMethod [Name], [ParamCount]
+GetMethod [Name], [ParamCount] ; manual
 GetMethod Value, [Name], [ParamCount]
 GroupActivate GroupName, [Mode]
 GroupAdd GroupName, [WinTitle], [WinText], [ExcludeTitle], [ExcludeText]
 GroupClose GroupName, [Mode]
 GroupDeactivate GroupName, [Mode]
-Gui
 GuiCtrlFromHwnd Hwnd
 GuiFromHwnd Hwnd, [RecurseParent]
-HasBase BaseObj
+HasBase BaseObj ; manual
 HasBase Value, BaseObj
-HasMethod [Name], [ParamCount]
+HasMethod [Name], [ParamCount] ; manual
 HasMethod Value, [Name], [ParamCount]
-HasProp Name
+HasProp Name ; manual
 HasProp Value, Name
 HotIf ["Expression"]
 HotIf [Callback]
@@ -216,7 +216,7 @@ LoadPicture Filename, [Options], [&OutImageType]
 Log Number
 LTrim String, [OmitChars]
 Max Number1, [Number2], [...]
-MenuBar
+MenuBar ; manual
 MenuFromHandle Handle
 MenuSelect [WinTitle], [WinText], [Menu], [SubMenu1], [SubMenu2], [SubMenu3], [SubMenu4], [SubMenu5], [SubMenu6], [ExcludeTitle], [ExcludeText]
 Min Number1, [Number2], [...]
@@ -234,7 +234,7 @@ MsgBox [Text], [Title], [Options]
 Number Value
 NumGet Source, Offset, Type
 NumGet Source, Type
-NumPut Type, Number, [Type2], [Number2], [...], Target, [Offset]
+NumPut Type, Number, [Type2], [Number2], [...], Target, [Offset] ; manual
 ObjAddRef Ptr
 ObjBindMethod Obj, [Method], [Params]
 ObjGetBase Value
@@ -245,6 +245,7 @@ ObjSetBase Obj, BaseObj
 ObjSetCapacity Obj, MaxProps
 OnClipboardChange Callback, [AddRemove]
 OnError Callback, [AddRemove]
+OSError [Code], [What], [Extra] ; manual
 OnExit Callback, [AddRemove]
 OnMessage MsgNumber, Callback, [MaxThreads]
 Ord String
@@ -342,7 +343,7 @@ ToolTip [Text], [X], [Y], [WhichToolTip]
 TraySetIcon [FileName], [IconNumber], [Freeze]
 TrayTip [Text], [Title], [Options]
 Trim String, [OmitChars]
-Type
+Type ; manual
 Type Value
 VarSetStrCapacity &TargetVar, [RequestedCapacity]
 VerCompare VersionA, VersionB

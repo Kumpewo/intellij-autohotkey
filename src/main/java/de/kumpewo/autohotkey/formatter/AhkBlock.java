@@ -341,14 +341,35 @@ public class AhkBlock extends AbstractBlock {
     /**
      * Spacing between two children, from the rules of AhkFormattingModelBuilder. The whitespace before a
      * continuation section is never changed: moving its "(" line would move the whole section, and the indentation
-     * of its lines can be part of strings.
+     * of its lines can be part of strings. The indentation of a comment line inside a continued statement is never
+     * changed either ({@link #isCommentLineInContinuation}).
      */
     @Override
     public @Nullable Spacing getSpacing(@Nullable Block child1, @NotNull Block child2) {
-        if (child2 instanceof AhkBlock block && startsWithContinuationSection(block.getNode())) {
+        if (child2 instanceof AhkBlock block && (startsWithContinuationSection(block.getNode())
+                || isCommentLineInContinuation(block.getNode()))) {
             return Spacing.getReadOnlySpacing();
         }
         return spacingBuilder.getSpacing(this, child1, child2);
+    }
+
+    /**
+     * The node begins with a line comment that stands alone on its line inside a continued statement (between a
+     * line and its continuation line, also inside brackets). The lexer makes the line breaks there whitespace
+     * instead of CRLF tokens, so: only whitespace back to a line break, and that line break is whitespace. Such
+     * comments are often aligned on purpose (below the comment at the end of the line before), so they stay where
+     * they are; comment lines between statements are indented as usual.
+     */
+    private static boolean isCommentLineInContinuation(@Nullable ASTNode node) {
+        ASTNode first = node;
+        while (first != null && first.getFirstChildNode() != null) first = first.getFirstChildNode();
+        if (first == null || first.getElementType() != AhkTypes.LINE_COMMENT) return false;
+        for (ASTNode leaf = com.intellij.psi.impl.source.tree.TreeUtil.prevLeaf(first); leaf != null;
+             leaf = com.intellij.psi.impl.source.tree.TreeUtil.prevLeaf(leaf)) {
+            if (leaf.getElementType() != TokenType.WHITE_SPACE) return false;
+            if (leaf.getText().indexOf('\n') >= 0 || leaf.getText().indexOf('\r') >= 0) return true;
+        }
+        return false;
     }
 
     /** The node is a continuation section or begins with one (as its first descendant). */

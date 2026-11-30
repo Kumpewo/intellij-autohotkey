@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import de.kumpewo.autohotkey.psi.AhkFunc;
+import de.kumpewo.autohotkey.psi.AhkLocals;
 import de.kumpewo.autohotkey.psi.AhkParameter;
 import de.kumpewo.autohotkey.psi.AhkParameterList;
 import de.kumpewo.autohotkey.psi.AhkTypes;
@@ -29,9 +30,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Signatures (names/signatures.txt and names/method-signatures.txt, generated from the help), parameter
- * values (names/values.txt) and options of option strings (names/options.txt), both maintained by hand, of the
- * built-in functions, methods and directives, plus the signatures of own functions and methods. Names are
+ * Signatures (names/signatures.txt, maintained by hand, and names/method-signatures.txt, generated from the help),
+ * parameter values (names/values.txt) and options of option strings (names/options.txt), both maintained by hand, of
+ * the built-in functions, methods and directives, plus the signatures of own functions and methods. A call of a
+ * built-in class without a line in signatures.txt gets the forms of its static {@code Call}. Names are
  * case-insensitive. A plain class with one set of tables per language level (loaded on first use), not an extension
  * class. For v2.1, names/v2.1/ holds the differences of signatures.txt, values.txt and options.txt (a line replaces
  * the v2.0 lines with the same key, "-Key" removes them, see {@link AhkResources#lines}; key = the name, for values
@@ -101,9 +103,41 @@ public final class AhkCommandInfo {
         return TABLES.computeIfAbsent(level.dataLevel(), Tables::load);
     }
 
-    /** All built-in forms of {@code name} at the language level (empty if unknown). */
+    /**
+     * All built-in forms of {@code name} at the language level: the lines of signatures.txt, otherwise, for a
+     * built-in class, the forms of its constructor ({@link #classCallSignatures}); empty if unknown.
+     */
     public static @NotNull List<Signature> signatures(@NotNull AhkLanguageLevel level, @NotNull String name) {
-        return tables(level).signatures().getOrDefault(key(name), List.of());
+        List<Signature> forms = tables(level).signatures().get(key(name));
+        return forms != null ? forms : classCallSignatures(level, name);
+    }
+
+    /**
+     * Forms of a call {@code X(…)} of the built-in class X (members.txt): the forms of {@code Call} from
+     * method-signatures.txt of the first class in the chain X, base of X … that has a static {@code Call}
+     * (ValueError → Error.Call). The forms carry the name X and no owner, like a function. Empty if there is none or
+     * the first one is Object while X is another class (File, Gui.Edit: Object.Call would claim a call without
+     * parameters), and for an unknown name.
+     */
+    private static @NotNull List<Signature> classCallSignatures(@NotNull AhkLanguageLevel level, @NotNull String name) {
+        AhkNames names = AhkNames.get(level);
+        AhkNames.BuiltinClass start = names.builtinClass(name);
+        if (start == null) return List.of();
+        Set<String> visited = new java.util.HashSet<>();
+        for (AhkNames.BuiltinClass cls = start; cls != null && visited.add(key(cls.name()));
+             cls = cls.base() == null ? null : names.builtinClass(cls.base())) {
+            if (cls.statics().stream().noneMatch("Call"::equalsIgnoreCase)) continue;
+            if (cls != start && cls.name().equalsIgnoreCase("Object")) return List.of();
+            String owner = cls.name();
+            List<Signature> result = new ArrayList<>();
+            for (Signature form : tables(level).methodSignatures().getOrDefault("call", List.of())) {
+                if (owner.equalsIgnoreCase(form.owner())) {
+                    result.add(new Signature(start.name(), form.parameters()));
+                }
+            }
+            return List.copyOf(result);
+        }
+        return List.of();
     }
 
     /**
@@ -117,12 +151,14 @@ public final class AhkCommandInfo {
     }
 
     /**
-     * Forms for the parameter info of a call at {@code context}: as {@link #signatures(PsiFile, String)}; in a v2.1
-     * file with modules the own functions are those the name resolves to in the module of {@code context}
+     * Forms for the parameter info of a call at {@code context}: the nested function known there
+     * ({@link AhkLocals#nestedFunction}), otherwise as {@link #signatures(PsiFile, String)}; in a v2.1 file with modules the own functions are those the name resolves to in the module of {@code context}
      * (own or imported, {@link de.kumpewo.autohotkey.module.AhkModules#resolve}).
      */
     public static @NotNull List<Signature> signatures(@NotNull PsiElement context, @NotNull String name) {
         PsiFile file = context.getContainingFile();
+        AhkFunc nested = AhkLocals.nestedFunction(name, context);
+        if (nested != null) return List.of(ownSignature(nested));
         if (!de.kumpewo.autohotkey.module.AhkModules.isActive(file) || !de.kumpewo.autohotkey.module.AhkModules.usesModules(file)) {
             return signatures(file, name);
         }
@@ -167,26 +203,44 @@ public final class AhkCommandInfo {
      * For a class the base classes count as well; the derived class wins (ListView.Add instead of
      * Gui.Control.Add). As in highlighting, a built-in name only gives way to an explicit declaration.
      * If the name on the left is declared as an own class, there are only the forms of that class and its base
-     * classes (own and built-in), not the methods of all own classes.
+     * classes (own and built-in), not the methods of all own classes. If it is an own class itself ({@code Box.}),
+     * the static methods of the class and its own base classes count instead of the instance methods.
+     * Methods declared with {@code ;@declare-own-property} count like methods of their class (without a type: all
+     * visible ones), before the class's own forms.
      */
     public static @NotNull List<Signature> methodSignatures(@NotNull PsiFile file, @Nullable PsiElement qualifier,
                                                             @NotNull String name) {
         List<Signature> all = tables(AhkLanguageLevel.of(file)).methodSignatures().getOrDefault(key(name), List.of());
-        List<String> classes = qualifierClasses(file, qualifier);
+        AhkTypeDeclarations.Declared type = qualifierType(file, qualifier);
+        List<String> classes = type == null ? null : type.classes();
         AhkNames names = AhkNames.of(file);
         boolean ownDeclared = classes != null && classes.stream().anyMatch(c -> names.builtinClass(c) == null);
         List<Signature> result = new ArrayList<>(ownDeclared ? List.of() : ownSignatures(file, name, true));
         if (classes == null) {
+            for (var property : de.kumpewo.autohotkey.types.AhkDeclaredProperties.visible(file)) {
+                if (property.kind() == de.kumpewo.autohotkey.types.AhkDeclaredProperties.Kind.METHOD
+                        && name.equalsIgnoreCase(property.name())) {
+                    result.add(declaredSignature(property, property.owner()));
+                }
+            }
             result.addAll(all);
             return result;
         }
         Set<Signature> seen = new LinkedHashSet<>();
         for (String className : classes) {
-            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(file, className)) {
+            for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(type.fileFor(file), className)) {
                 List<Signature> forms = new ArrayList<>();
+                for (var property : AhkTypeDeclarations.declared(file, type.fileFor(file), level.name(), name,
+                        type.classObject())) {
+                    if (property.kind() == de.kumpewo.autohotkey.types.AhkDeclaredProperties.Kind.METHOD) {
+                        forms.add(declaredSignature(property, level.name()));
+                    }
+                }
                 AhkClass own = level.own();
-                if (own != null) {
-                    for (AhkFunc func : AhkTypeDeclarations.ownMethods(own)) {
+                if (!forms.isEmpty()) {
+                    // a declaration with ;@declare-own-property wins over the class's own forms
+                } else if (own != null) {
+                    for (AhkFunc func : AhkTypeDeclarations.methods(own, type.classObject())) {
                         if (name.equalsIgnoreCase(func.getName())) forms.add(signature(func, level.name()));
                     }
                 } else {
@@ -210,17 +264,27 @@ public final class AhkCommandInfo {
      * null = unknown (all forms).
      */
     public static @Nullable List<String> qualifierClasses(@NotNull PsiFile file, @Nullable PsiElement qualifier) {
+        AhkTypeDeclarations.Declared type = qualifierType(file, qualifier);
+        return type == null ? null : type.classes();
+    }
+
+    /**
+     * Type of the expression left of the dot as in {@link #qualifierClasses}, with whether it is the class itself
+     * ({@link AhkTypeDeclarations.Declared#classObject}); null = unknown.
+     */
+    public static @Nullable AhkTypeDeclarations.Declared qualifierType(@NotNull PsiFile file,
+                                                                       @Nullable PsiElement qualifier) {
         if (qualifier == null) return null;
         String text = qualifier.getText();
         if (!text.matches("\\w+(\\.\\w+)*")) return null;
         AhkNames.BuiltinClass builtin = AhkNames.of(file).builtinClass(text);
         AhkTypeDeclarations.Declared declared = AhkTypeDeclarations.typeOf(qualifier);
-        if (declared != null && (declared.explicit() || builtin == null)) return declared.classes();
-        return builtin == null ? null : List.of(builtin.name());
+        if (declared != null && (declared.explicit() || builtin == null)) return declared;
+        return builtin == null ? null : new AhkTypeDeclarations.Declared(List.of(builtin.name()), true);
     }
 
     /**
-     * Own functions ({@code methods} = false: outside of classes) or methods (true: directly in a class) with this
+     * Own functions ({@code methods} = false: outside of classes, not nested in a function) or methods (true: directly in a class) with this
      * name from the file and the files it includes ({@link AhkInclude#visibleFiles}).
      */
     private static List<Signature> ownSignatures(PsiFile file, String name, boolean methods) {
@@ -232,6 +296,7 @@ public final class AhkCommandInfo {
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(source, AhkFunc.class)) {
                 AhkClass owner = AhkDefinitions.ownerClass(func);
                 if ((owner != null) != methods || !name.equalsIgnoreCase(func.getName())) continue;
+                if (!methods && AhkLocals.isNestedFunction(func)) continue;
                 own.add(signature(func, owner == null ? null : owner.getName()));
             }
         }
@@ -264,6 +329,29 @@ public final class AhkCommandInfo {
             parameters.add(new Parameter(text, optional, description));
         }
         return new Signature(func.getName() == null ? "" : func.getName(), parameters, owner);
+    }
+
+    /**
+     * Signature of a method declared with {@code ;@declare-own-property} from the parameters in its pragma, as for an
+     * own function ({@code a := 1}, {@code a?} optional, without the question mark); the description of a parameter
+     * comes from {@code @param} of the doc comment before the pragma. {@code owner} = the class shown in the parameter
+     * info, null = the class of the pragma.
+     */
+    public static @NotNull Signature declaredSignature(
+            @NotNull de.kumpewo.autohotkey.types.AhkDeclaredProperties.Property property, @Nullable String owner) {
+        AhkDocComment doc = AhkDocComment.of(new de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget(property));
+        List<Parameter> parameters = new ArrayList<>();
+        List<String> names = property.parameterNames();
+        List<String> texts = property.parameterTexts();
+        for (int i = 0; i < texts.size(); i++) {
+            String text = texts.get(i);
+            boolean optional = text.endsWith("?") || text.contains(":=");
+            if (text.endsWith("?")) text = text.substring(0, text.length() - 1);
+            AhkDocComment.Param param = doc == null || i >= names.size() ? null : doc.param(names.get(i));
+            String description = param == null || param.text().isEmpty() ? null : param.text();
+            parameters.add(new Parameter(text, optional, description));
+        }
+        return new Signature(property.name(), parameters, owner == null ? property.owner() : owner);
     }
 
     /** Values of an argument with the type text for completion (name of the command or Class.Method). */
@@ -306,17 +394,20 @@ public final class AhkCommandInfo {
         }
         String method = key(owner.name());
         Set<String> owners = new LinkedHashSet<>();
-        List<String> classes = qualifierClasses(file, owner.qualifier());
-        if (classes == null) {
+        AhkTypeDeclarations.Declared type = qualifierType(file, owner.qualifier());
+        if (type == null) {
             for (String k : table.entries().keySet()) {
                 if (k.endsWith("." + method)) owners.add(k);
             }
         } else {
-            for (String className : classes) {
-                for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(file, className)) {
+            for (String className : type.classes()) {
+                for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(type.fileFor(file), className)) {
                     AhkClass own = level.own();
                     if (own != null) {
-                        if (AhkTypeDeclarations.ownMethods(own).stream().anyMatch(f -> method.equalsIgnoreCase(f.getName()))) break;
+                        if (AhkTypeDeclarations.methods(own, type.classObject()).stream()
+                                .anyMatch(f -> method.equalsIgnoreCase(f.getName()))) {
+                            break;
+                        }
                         continue;
                     }
                     String k = key(level.name() + "." + method);

@@ -27,10 +27,11 @@ public class AhkFindUsagesProvider implements FindUsagesProvider {
         return null;
     }
 
-    /** Definitions with a name, fields, local variables, modules and import aliases (v2.1). */
+    /** Definitions with a name, fields, declared members, local variables, modules and import aliases (v2.1). */
     @Override
     public boolean canFindUsagesFor(@NotNull PsiElement element) {
         return element instanceof AhkNamedElement named && named.getName() != null || element instanceof AhkFieldTarget
+                || element instanceof AhkDeclaredPropertyTarget
                 || element instanceof AhkLocalVariable || AhkReferencesSearcher.isDefinition(element);
     }
 
@@ -50,6 +51,11 @@ public class AhkFindUsagesProvider implements FindUsagesProvider {
         if (element instanceof AhkClass) return AhkBundle.message("findUsages.type.class");
         if (element instanceof AhkClassProperty) return AhkBundle.message("findUsages.type.property");
         if (element instanceof AhkFieldTarget) return AhkBundle.message("findUsages.type.field");
+        if (element instanceof AhkDeclaredPropertyTarget declared) {
+            boolean method = declared.property().kind()
+                    == de.kumpewo.autohotkey.types.AhkDeclaredProperties.Kind.METHOD;
+            return AhkBundle.message(method ? "findUsages.type.method" : "findUsages.type.property");
+        }
         if (element instanceof AhkLabel) return AhkBundle.message("findUsages.type.label");
         if (element instanceof AhkLocalVariable local) {
             return AhkBundle.message(local.local().parameter() ? "findUsages.type.parameter" : "findUsages.type.variable");

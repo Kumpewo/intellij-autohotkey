@@ -293,6 +293,17 @@ public class AhkModuleTest extends BasePlatformTestCase {
         assertTrue(items.toString(), items.containsAll(List.of("Mf", "Mv", "_Mh")));
     }
 
+    /** M.Cls. and an imported class: the static members of a class of another module file. */
+    public void testCompletionOfStaticMembersInModules() throws Exception {
+        write("M.ahk", V21 + "class Mode {\n    static INFO := 1\n    static Parse(t) {\n    }\n    level := 0\n}\n");
+        List<String> qualified = suggestions(V21 + "#Import M\nx := M.Mode.<caret>\n");
+        assertTrue(qualified.toString(), qualified.containsAll(List.of("INFO", "Parse", "Prototype")));
+        assertFalse(qualified.toString(), qualified.contains("level"));
+        List<String> imported = suggestions(V21 + "#Import M {Mode}\nx := Mode.<caret>\n");
+        assertTrue(imported.toString(), imported.containsAll(List.of("INFO", "Parse")));
+        assertFalse(imported.toString(), imported.contains("level"));
+    }
+
     /** Parameter info of an imported function and of X.F(). */
     public void testParameterInfo() throws Exception {
         open(V21 + "#Import X\n#Import X {G}\nF(0)\nX.F(1, 2)\nG(3)\nF(a) => 1\n#Module X\nF(first, second) => 2\nG(g) => 3\n");

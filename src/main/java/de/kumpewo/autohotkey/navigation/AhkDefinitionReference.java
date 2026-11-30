@@ -17,6 +17,7 @@ import de.kumpewo.autohotkey.psi.AhkClass;
 import de.kumpewo.autohotkey.psi.AhkClassProperty;
 import de.kumpewo.autohotkey.psi.AhkDefinitions;
 import de.kumpewo.autohotkey.psi.AhkFunc;
+import de.kumpewo.autohotkey.psi.AhkLocals;
 import de.kumpewo.autohotkey.psi.AhkMemberExpr;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -32,9 +33,11 @@ import java.util.List;
  * first the own file, then the directly included files in the order of the #Include lines, then deeper ones.
  * <ul>
  *   <li>{@link Kind#FREE}: free-standing name ({@code f()}, {@code MsgBox "x"}, {@code MyClass.x}) = functions
- *       outside of classes and top-level classes;</li>
+ *       outside of classes and top-level classes; a nested function only inside the function that directly
+ *       encloses it, where it hides the others ({@link AhkLocals#nestedFunction});</li>
  *   <li>{@link Kind#MEMBER}: name after the dot = methods, properties, fields ({@link AhkFieldTarget}) and nested
- *       classes of all classes of the file;</li>
+ *       classes of all classes of the file, and members declared with {@code ;@declare-own-property}
+ *       ({@link AhkDeclaredPropertyTarget});</li>
  *   <li>{@link Kind#BASE_CLASS}: first name after {@code extends} = top-level class;</li>
  *   <li>{@link Kind#NESTED_BASE_CLASS}: further names ({@code extends A.B}) = nested class B in A.</li>
  * </ul>
@@ -104,6 +107,8 @@ public final class AhkDefinitionReference extends PsiPolyVariantReferenceBase<Ps
      * indirectly; see AhkReferencesSearcher).
      */
     public @NotNull List<PsiElement> definitionsIn(@NotNull java.util.Collection<PsiFile> files) {
+        AhkFunc nested = nestedFunction();
+        if (nested != null) return List.of(nested);
         List<PsiElement> result = new ArrayList<>();
         for (PsiFile file : files) result.addAll(definitionsIn(file, kind, name, outerClass));
         return result;
@@ -119,6 +124,8 @@ public final class AhkDefinitionReference extends PsiPolyVariantReferenceBase<Ps
     private List<PsiElement> definitions(@Nullable PsiFile file) {
         List<PsiElement> result = new ArrayList<>();
         if (file == null) return result;
+        AhkFunc nested = nestedFunction();
+        if (nested != null) return List.of(nested);
         if (AhkModules.isActive(file)) {
             List<PsiElement> modular = moduleDefinitions();
             if (modular != null) return modular;
@@ -126,6 +133,11 @@ public final class AhkDefinitionReference extends PsiPolyVariantReferenceBase<Ps
         result.addAll(definitionsIn(file, kind, name, outerClass));
         for (PsiFile included : AhkInclude.visibleFiles(file)) result.addAll(definitionsIn(included, kind, name, outerClass));
         return result;
+    }
+
+    /** A free-standing name: the nested function it names at its place ({@link AhkLocals#nestedFunction}), or null. */
+    private @Nullable AhkFunc nestedFunction() {
+        return kind == Kind.FREE ? AhkLocals.nestedFunction(name, myElement) : null;
     }
 
     /**
@@ -172,12 +184,15 @@ public final class AhkDefinitionReference extends PsiPolyVariantReferenceBase<Ps
         return file -> definitionsIn(file, kind, name, outerClass);
     }
 
-    /** Definitions of one file, sorted by position. */
+    /** Definitions of one file, sorted by position; free-standing names never find nested functions here. */
     private static List<PsiElement> definitionsIn(PsiFile file, Kind kind, String name, @Nullable String outerClass) {
         List<PsiElement> result = new ArrayList<>();
         if (kind == Kind.FREE || kind == Kind.MEMBER) {
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(file, AhkFunc.class)) {
-                if (matches(func, name) && isMember(func) == (kind == Kind.MEMBER)) result.add(func);
+                if (matches(func, name) && isMember(func) == (kind == Kind.MEMBER)
+                        && !(kind == Kind.FREE && AhkLocals.isNestedFunction(func))) {
+                    result.add(func);
+                }
             }
         }
         if (kind == Kind.MEMBER) {
@@ -188,6 +203,9 @@ public final class AhkDefinitionReference extends PsiPolyVariantReferenceBase<Ps
                 for (AhkDefinitions.Field field : AhkDefinitions.fields(cls)) {
                     if (name.equalsIgnoreCase(field.name())) result.add(new AhkFieldTarget(field));
                 }
+            }
+            for (var property : de.kumpewo.autohotkey.types.AhkDeclaredProperties.inFile(file)) {
+                if (name.equalsIgnoreCase(property.name())) result.add(new AhkDeclaredPropertyTarget(property));
             }
         }
         for (AhkClass cls : PsiTreeUtil.findChildrenOfType(file, AhkClass.class)) {

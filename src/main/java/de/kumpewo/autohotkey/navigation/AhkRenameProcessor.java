@@ -18,6 +18,7 @@ import de.kumpewo.autohotkey.psi.AhkClass;
 import de.kumpewo.autohotkey.psi.AhkClassProperty;
 import de.kumpewo.autohotkey.psi.AhkDefinitions;
 import de.kumpewo.autohotkey.psi.AhkFunc;
+import de.kumpewo.autohotkey.psi.AhkLocals;
 import de.kumpewo.autohotkey.psi.AhkLabel;
 import de.kumpewo.autohotkey.psi.AhkTypes;
 import org.jetbrains.annotations.NotNull;
@@ -164,7 +165,8 @@ public class AhkRenameProcessor extends RenamePsiElementProcessor {
 
     /**
      * Definitions that would clash with the element: top-level functions and classes in the file and all files it
-     * includes or that include it; members of the same class; labels of the same file.
+     * includes or that include it; for a nested function the functions nested in the same function; members of the
+     * same class; labels of the same file.
      */
     private static List<PsiElement> sameKind(PsiElement element) {
         List<PsiElement> result = new ArrayList<>();
@@ -174,6 +176,11 @@ public class AhkRenameProcessor extends RenamePsiElementProcessor {
                 : AhkDefinitions.ownerClass(element);
         if (element instanceof AhkLabel) {
             result.addAll(PsiTreeUtil.findChildrenOfType(file, AhkLabel.class));
+        } else if (AhkLocals.isNestedFunction(element)) {
+            PsiElement scope = AhkLocals.scopeOf(element);
+            for (AhkFunc func : PsiTreeUtil.findChildrenOfType(scope, AhkFunc.class)) {
+                if (AhkLocals.scopeOf(func) == scope) result.add(func);
+            }
         } else if (owner != null) {
             for (AhkFunc func : PsiTreeUtil.findChildrenOfType(owner, AhkFunc.class)) {
                 if (AhkDefinitions.ownerClass(func) == owner) result.add(func);
@@ -190,7 +197,7 @@ public class AhkRenameProcessor extends RenamePsiElementProcessor {
             }
             for (PsiFile f : files) {
                 for (AhkFunc func : PsiTreeUtil.findChildrenOfType(f, AhkFunc.class)) {
-                    if (AhkDefinitions.ownerClass(func) == null) result.add(func);
+                    if (AhkDefinitions.ownerClass(func) == null && !AhkLocals.isNestedFunction(func)) result.add(func);
                 }
                 for (AhkClass cls : PsiTreeUtil.findChildrenOfType(f, AhkClass.class)) {
                     if (AhkDefinitions.ownerClass(cls) == null) result.add(cls);

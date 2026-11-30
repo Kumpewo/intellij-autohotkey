@@ -57,7 +57,7 @@ final class AhkDocTagCompletion {
         }
         Matcher param = PARAM_PREFIX.matcher(line);
         if (!param.find()) return;
-        AhkFunc func = documentedFunction(leaf);
+        PsiElement func = documentedFunction(leaf);
         if (func == null) return;
         AhkDocComment doc = AhkDocComment.of(func);
         List<AhkDocComment.Param> documented = doc == null ? List.of() : doc.params();
@@ -93,8 +93,11 @@ final class AhkDocTagCompletion {
         return start.equals("/*") && isComment(next) && next.getText().startsWith("*") && !next.getText().startsWith("*/");
     }
 
-    /** The function documented by the comment that contains the leaf, or {@code null}. */
-    private static @Nullable AhkFunc documentedFunction(PsiElement leaf) {
+    /**
+     * The function or member declared with {@code ;@declare-own-property} documented by the comment that contains the
+     * leaf, or {@code null}.
+     */
+    private static @Nullable PsiElement documentedFunction(PsiElement leaf) {
         PsiElement end = leaf;
         while (isComment(end) && !end.getText().endsWith("*/")) {
             PsiElement next = PsiTreeUtil.nextLeaf(end);
@@ -102,7 +105,9 @@ final class AhkDocTagCompletion {
             end = next;
         }
         if (!isComment(end)) return null;
-        return AhkDocComment.documentedDefinition(end) instanceof AhkFunc func ? func : null;
+        PsiElement definition = AhkDocComment.documentedDefinition(end);
+        return definition instanceof AhkFunc
+                || definition instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget ? definition : null;
     }
 
     /** Is the element a token of a block comment? */

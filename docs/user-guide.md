@@ -226,15 +226,18 @@ What is offered depends on the position:
 - **Free-standing name**: inside a function first its [local variables and parameters](#local-variables-and-parameters)
   (also those it shares with enclosing functions); built-in variables, classes and functions; global variables declared
   with `global` (`global count`, at the top level or in a function; names that are only assigned are not offered); own
-  functions and classes of the file and of the files it includes, also indirectly. At the start of a statement also the
-  flow control keywords; directly after `Loop` also `Files`, `Parse`, `Read`, `Reg`.
+  functions and classes of the file and of the files it includes, also indirectly (a nested function only inside the
+  function that encloses it). At the start of a statement also the flow control keywords; directly after `Loop` also
+  `Files`, `Parse`, `Read`, `Reg`.
 - **After `global` in a function**: the global variables declared with `global` elsewhere, to make a variable that the
   function can only read writable as well; names the function already declares are left out.
 - **After the dot**: methods and properties of the built-in classes; methods, properties and fields (`count := 0`
-  in a class body) of the own classes. After the name of
-  a built-in class like `Gui.` its nested classes come first. For a name with a [declared type](#type-declarations)
-  only the members of that type and its base classes are offered, nearest class first. Meta members like
-  `__New` or `__Item` are never offered.
+  in a class body) of the own classes. For a name with a [declared type](#type-declarations) only the members of
+  that type and its base classes are offered, nearest class first. After the name of a class (`Box.`, `Gui.`, also
+  `Box.Inner.`, `this` in a static method and `Module.Box.` in v2.1) its nested classes come first, then its static
+  fields, properties and methods and those of its base classes, then the members every class object has
+  (`Prototype`, `DefineProp` ...); a parameter of the same name is no class. Meta members like `__New` or `__Item`
+  are never offered.
 - **After `goto`, `break`, `continue`**: the labels of the same function or hotkey.
 - **Parameter values**: in a string argument (`CoordMode "Mo|"` offers `Mouse`), at a free argument position
   with quotes (`CoordMode Mo|` inserts `"Mouse"`), and in directives without quotes
@@ -266,6 +269,8 @@ reference.
 call at the caret, with the current argument highlighted. It works for
 
 - calls `f(a, b)`, commands without parentheses `f a, b` and directives `#Warn All, Off`;
+- calls of built-in classes such as `Gui(...)`, `Map(...)` or `ValueError(...)`: the parameters of the class's
+  constructor, for a derived class those of its base class (`ValueError` like `Error`);
 - own functions of the file and of the included files (they take precedence over a built-in function of the same
   name);
 - method calls `obj.Method(...)`: forms of the own classes, plus the built-in forms. If the class of `obj` is
@@ -317,6 +322,9 @@ knows which names are local, following the rules of AutoHotkey v2:
 - **Nested functions** share the variables of the enclosing function that it has as parameters, declares or
   assigns, unless they declare the name themselves; a `static` nested function only shares `static` variables. A
   `global` declaration in the enclosing function applies to the nested functions as well.
+- **The name of a nested function** is known only in the function that directly encloses it, there everywhere (also
+  in its other nested functions), and there it hides a global function of the same name. Completion, *Ctrl+B*,
+  parameter info, *Ctrl+Q*, *Find Usages* and *Rename* follow this rule; outside, the name is unknown.
 
 For such a variable, *Ctrl+B* leads to its first definition (parameter, declaration or first assignment);
 completion, *Find Usages*, *Rename* and the highlighting of occurrences only look at the same variable, so a
@@ -412,11 +420,11 @@ Nothing is folded when a file is opened.
 
 ## Help
 
-- **Quick documentation** (*Ctrl+Q* or mouse hover) shows the help page for a built-in name or directive,
-  and anywhere in a pragma comment (`;@declare-type`, `;@declare-auto-type`, `;@ignore-next-line`) the page
-  of that pragma. Links in the page open further pages in the same popup. For a member that exists in several classes (for
-  example `Add` of `Gui` and `Menu`), the popup shows a list of the variants; if the class is known (see
-  [type declarations](#type-declarations)), only the matching variant is shown.
+- **Quick documentation** (*Ctrl+Q* or mouse hover) shows the help page for a built-in name or directive, and
+  anywhere in a pragma comment (`;@declare-type`, `;@ignore-next-line`) the page of that pragma. Links in the page
+  open further pages in the same popup. For a member that exists in several classes (for example `Add` of `Gui` and
+  `Menu`), the popup shows a list of the variants; if the class is known (see [type
+  declarations](#type-declarations)), only the matching variant is shown.
 - **External help** (*Shift+F1*, or the link at the bottom of the popup) opens the topic in an external viewer. By default this is `hh.exe` with the
   `AutoHotkey.chm` of the AutoHotkey installation. A different program can be configured under
   *Settings > Languages & Frameworks > AutoHotkey > External help*; `%s` is replaced by the key of the help
@@ -435,7 +443,9 @@ Nothing is folded when a file is opened.
   the browser. A configured external help command line is used for both, with the key `/docs/index.htm`.
 - **Plugin manual:** *Help > AutoHotkey Plugin Manual* opens the manual of the plugin in `hh.exe`; if the plugin
   was built without its help file, the pages are copied to `%TEMP%\intellij-autohotkey\manual\` and opened in the
-  browser.
+  browser. The window looks like the AutoHotkey help: tabs Content, Index and Search on the left, a toolbar with back,
+  forward, font size, print and the switch between the light and the dark color scheme (until the window is
+  closed).
 
 ### Doc comments
 
@@ -455,7 +465,9 @@ OpenBox(name, force := false) {
 }
 ```
 
-- The leading `*` of each line is removed; the text before the first tag is Markdown.
+- The leading `*` of each line is removed; the text before the first tag is Markdown. A line break inside a
+  paragraph: `<br>` (also in the texts of tags). Two spaces or a backslash at the end of a line only keep the line
+  as it is when formatting; *Ctrl+Q* shows no line break there (and no backslash).
 - Tags: `@param [{Type}] name text`, `@returns [{Type}] text`, `@throws text`, `@example` (code below it),
   `@see name|url [text]` (link to an own definition, the AutoHotkey help or a web page), `@deprecated [text]`.
 - The JSDoc tags `@author`, `@since`, `@version`, `@todo`, `@license` and `@copyright` are accepted and shown in
@@ -465,10 +477,12 @@ OpenBox(name, force := false) {
 - *Ctrl+Q* or hover on the definition or any use shows the signature, the description, a section per tag and the
   file. The definitions are found by name like *Ctrl+B*; an own definition takes precedence over built-in help of
   the same name, several matching definitions are listed with links. After the dot of a name with a declared type
-  or of `this`, only the members of that class and its base classes count. *Ctrl+hover* shows the signature.
+  or of `this`, only the members of that class and its base classes count, and of those only the nearest class that
+  has the member, as in AutoHotkey (`m.Dump()` with `m` of type `Map` is `Map.Dump`, even if `Object.Dump` exists as
+  well); after the name of a class only its static members and nested classes. *Ctrl+hover* shows the signature.
 - Properties and fields: the first line names kind and class (`field ToolGui.logWriter`,
-  `static field Box.count`, `property Box.Item[index] (get, set)`), then the declared type of an instance
-  property or field (`;@declare-member-type`, `;@declare-type Class.member`) and the doc comment; *Ctrl+hover*
+  `static field Box.count`, `property Box.Item[index] (get, set)`), then the declared type of the property or
+  field (`;@declare-member-type`, `;@declare-type Class.member`) and the doc comment; *Ctrl+hover*
   shows `field ToolGui.logWriter : LogWriter`. A doc comment before `a := 0, b := 0` describes both fields; pragma
   lines may stand between the doc comment and the definition. `/**` + *Enter* before `Item[index]` adds the
   `@param` lines.
@@ -503,10 +517,9 @@ nameEdit.   ; completion offers the members of Gui.Edit, Gui.Control, Object and
   - The pattern is a name (`win`), a prefix (`btn*`) or a suffix (`*Edit`); the wildcard also matches nothing.
   - The class is a built-in class (also nested, `Gui.Edit`) or an own class of the file or of a directly
     included file (also nested, `Outer.Inner`).
-- `;@declare-auto-type ClassPattern, ...` declares a suffix pattern per matching built-in class:
-  `;@declare-auto-type Gui*` covers e.g. `mainGui` as `Gui` and `okButton` as `Gui.Button`; `*` covers all
-  built-in classes. The class pattern has at most one wildcard, at the start, the end or inside
-  (`Gui.*Box` for `Gui.CheckBox`, `Gui.ComboBox` ...).
+- `;@declare-auto-type ClassPattern, ...` is deprecated and struck out in the editor: it catches too many names
+  (`Gui*` also `logGui` of an own class). Use `;@declare-type` with the suffix patterns you really use instead
+  (`;@declare-type *Gui as Gui, *Button as Gui.Button, *Edit as Gui.Edit`), for many scripts once in a `pragmas.ahk`.
 
 Declared names get their own color and narrow completion, parameter info and help variants to the declared
 class and its base classes. A declaration with a wildcard does not override the color of a built-in name;
@@ -518,8 +531,8 @@ Mistakes in a pragma are marked in the comment ("Unknown class.", "Invalid patte
 
 ### Members with a declared type
 
-`;@declare-type Class.member as Type` declares the class of an instance member (field or property) of a class,
-without wildcards. The plugin follows a chain step by step, and `this` in an instance method, property or field
+`;@declare-type Class.member as Type` declares the class of a member (field or property, also a static one) of a
+class, without wildcards. The plugin follows a chain step by step, and `this` in an instance method, property or field
 initializer has the type of its class:
 
 ```autohotkey
@@ -543,7 +556,8 @@ few global variables with a declared type plus typed members in their classes of
 - The class is a built-in or an own class (also nested); the declaration also applies to classes derived from it.
 - Besides the file itself, the declarations in the file that defines an own class apply: a library declares the
   members of its classes once, every script that includes it profits.
-- Static members are not covered; in a static method `this` (the class itself) has no declared type.
+- Static members are declared the same way: with `;@declare-type Mode.INFO as Level`, `Mode.INFO.` offers the
+  members of `Level`, as does `this.INFO.` in a static method of `Mode` (there `this` is the class itself).
 
 `;@declare-member-type Type` declares the same right at the definition, without naming class and member (renaming
 them needs no change in the pragma). It applies to the field or property without parameters in the next code line
@@ -563,7 +577,40 @@ class ToolGui extends Gui {
 }
 ```
 
-If the next code line is not an instance field or a property without parameters, the pragma gets a warning.
+If the next code line is not a field or a property without parameters (with or without `static`), the pragma gets
+a warning.
+
+### Members added at run time
+
+AutoHotkey can add members to a class while the script runs, also to built-in classes
+(`Error.Prototype.DefineProp("ToString", {call: Error_ToString})`). `;@declare-own-property` tells the plugin about such
+a member; the plugin never looks at the `DefineProp` call or checks the declaration:
+
+```autohotkey
+/**
+ * The error as one line of text.
+ * @param sep  text between the parts
+ */
+;@declare-own-property Error.ToString(sep := " / ")
+Error.Prototype.DefineProp("ToString", {call: Error_ToString})
+```
+
+- `;@declare-own-property [static] Class.Name(parameters)` declares a method (parameters as in a function definition,
+  shown in the parameter info), `Class.Name[parameters]` a property with parameters, `Class.Name` a property or
+  value; `as Type` after a property declares the class of its value (as `;@declare-type Class.member as Type`).
+- `static` declares a member of the class itself (`Error.DefineProp(...)`, used as `Error.Name`), without it the
+  member belongs to the instances (`Error.Prototype.DefineProp(...)`).
+- The class is a built-in or an own class; the member also applies to derived classes (`ValueError`, `OSError` ...).
+- The pragma is a definition: it applies in its file and in every file that includes it, also indirectly.
+  Completion offers the member after the dot, *Ctrl+B* on a use leads to the pragma, *Ctrl+Q* shows the signature
+  (`Error.ToString([sep := " / "])`, `property Box.Item[index]`) and the doc comment, *Find Usages* on a use lists
+  the uses.
+- A doc comment directly before the pragma documents the member, and only it (also when a function follows below);
+  `/**` + *Enter* above the pragma adds the `@param` lines. One pragma per line.
+- A declared member cannot be renamed: its name in the `DefineProp` call is a string.
+- If the class already has a member of that name, the declaration takes precedence for the documentation.
+- Mistakes are marked in the comment ("Unknown class.", "'Class.name' expected.", "Only one property per line.",
+  "A method has no declared type." ...). The class names are references like in the other type pragmas.
 
 ### Private members
 
@@ -574,12 +621,19 @@ member name keeps its built-in color unless it is declared by its exact name. Na
 AutoHotkey allows, also non-ASCII ones such as `§` (`;@declare-private §*`); the platform inspection "Non-ASCII
 characters" does not report names in AutoHotkey files.
 
+### Hidden helpers
+
+`;@declare-hidden Pattern, ...` (name, `prefix*` or `*suffix`) leaves the definitions of its file with matching
+names out of completion in every other file, for example the helper function behind a method added with `DefineProp`
+in a library (`;@declare-hidden __impl_*`). It covers functions, classes, global variables, members of classes and
+members declared with `;@declare-own-property`; in the file of the definition they are still offered. Navigation,
+Find Usages, Rename, *Ctrl+Q* and highlighting are not affected, built-in names are never hidden.
+
 ### Pragmas for a whole project: pragmas.ahk
 
-Pragmas apply to their own file. The `;@declare-type`, `;@declare-auto-type` and `;@declare-private` pragmas of a
-file named `pragmas.ahk` also apply in every file that includes it directly (`#Include <pragmas>`,
-`#Include <v2\pragmas>`, `#Include ..\shared\pragmas.ahk`). Own classes in its `;@declare-type` lines are looked
-up in the including file.
+Pragmas apply to their own file. The `;@declare-type`, `;@declare-private` and `;@declare-hidden` pragmas of a file
+named `pragmas.ahk` also apply in every file that includes it directly (`#Include <pragmas>`, `#Include <v2\pragmas>`,
+`#Include ..\shared\pragmas.ahk`). Own classes in its `;@declare-type` lines are looked up in the including file.
 
 ## Formatting and case adjustment
 
@@ -591,7 +645,10 @@ up in the including file.
 - spaces around operators, after commas, inside parentheses, brackets and braces;
 - `case` is aligned with `switch`, its statements one level deeper;
 - block comments get the indent of their place; in a doc comment `/** ... */` the lines starting with `*` follow
-  the first line (the stars stand below each other).
+  the first line (the stars stand below each other);
+- a `;` comment on a line of its own inside a continued statement (between a line and its continuation line, also
+  inside brackets) stays where it is, so comments aligned below the comment at the end of the line before keep
+  their place; between statements comment lines get the indent of the block.
 
 The tab *Doc Comments* rewrites doc comments on reformat (main switch *Format doc comments when reformatting*,
 default off), with switches like the JavaDoc settings of IntelliJ (defaults in brackets):
@@ -606,12 +663,15 @@ default off), with switches like the JavaDoc settings of IntelliJ (defaults in b
 - Tags: keep `@param` without a parameter (on), keep empty tags (on), sort `@param` (off), add missing `@param`
   (off).
 
-`@example` code, Markdown code blocks, headings, tables and hard line breaks are never changed; list items are
-wrapped below their text; words (and URLs) are never split.
+`@example` code, Markdown code blocks, headings, tables and hard line breaks (two spaces, a backslash or `<br>` at the
+end of a line, also in the texts of tags) are never changed; with wrapping, a `<br>` inside a line (not in a code span)
+also ends the line, so the source looks like *Ctrl+Q*. List items are wrapped below their text; words (and URLs) are
+never split.
 
 *Edit > Fill Paragraph* joins and wraps just the paragraph at the caret at *Hard wrap at*, in `;` comments, block
 comments and doc comments on lines of their own. List items and tags are paragraphs of their own; directives
-(`;@...`), separator lines, headings, tables, code blocks and `@example` stay as they are.
+(`;@...`), separator lines, headings, tables, code blocks and `@example` stay as they are. In doc comments a `<br>`
+ends the line as in *Reformat Code*.
 
 In code, line breaks are never added or removed, because the end of a line ends a statement. The space before `(` or
 `[` in calls is never changed either (`f (x)` is a concatenation, not a call).
@@ -642,7 +702,7 @@ AutoHotkey* and only apply in code (not in comments or strings).
 | `if`, `ife`, `while`, `loop`, `lf`, `lp`, `lr` | if, if/else, while, loop, Loop Files / Parse / Read |
 | `for`, `forv`, `try`, `sw` | for with key and value, for with value, try/catch, switch |
 | `gui`, `timer`, `onexit` | Gui window, SetTimer call, OnExit handler |
-| `dt`, `dm`, `ign` | `;@declare-type`, `;@declare-member-type` and `;@ignore-next-line` pragmas |
+| `dt`, `dm`, `dop`, `dp`, `dh`, `ign` | `;@declare-type`, `;@declare-member-type`, `;@declare-own-property`, `;@declare-private`, `;@declare-hidden` and `;@ignore-next-line` pragmas |
 
 *Code > Surround With* (*Ctrl+Alt+T*) wraps the selected lines in `If`, `While`, `Loop`, `For` or
 `Try ... Catch`.

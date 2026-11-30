@@ -60,9 +60,9 @@ description of the current parameter from your doc comment.</p>
 <p><b>Tell the plugin what your variables are</b></p>
 <p>AutoHotkey decides the class of a value only at run time. One comment line closes that gap:
 <code>;@declare-type win as Gui</code> lets <code>win.</code> offer exactly the members of <code>Gui</code>, narrows
-the parameter info and the help to that class, and works with your own classes as well. <code>;@declare-auto-type</code>
-declares whole groups by name, <code>;@declare-private</code> marks private members, and a <code>pragmas.ahk</code>
-included by your scripts holds the declarations for a whole project.</p>
+the parameter info and the help to that class, and works with your own classes as well. <code>;@declare-private</code>
+marks private members, and a <code>pragmas.ahk</code> included by your scripts holds the declarations for a whole
+project.</p>
 
 <p><b>Document your own code</b></p>
 <p>Doc comments <code>/** ... */</code> before functions, methods and classes, with Markdown and the tags

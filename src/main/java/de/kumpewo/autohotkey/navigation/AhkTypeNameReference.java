@@ -41,9 +41,9 @@ import java.util.regex.Pattern;
  * A nested name ({@code Outer.Inner}, {@code Gui.Edit}) gives one reference per part, as after {@code extends}. Class
  * names are resolved as in the type pragmas: a built-in class first (target: its help, {@link AhkHelpTarget}), then an
  * own class of the file and the files it includes; in a {@code pragmas.ahk} also through the files of the project
- * that include it directly ({@link #pragmaIncluders}). The member of {@code Class.member} refers to the instance field
- * or property of that class or its own base classes ({@link Kind#MEMBER}). Unknown names refer to nothing (the
- * warning "Unknown class." comes from the annotators).
+ * that include it directly ({@link #pragmaIncluders}). The member of {@code Class.member} refers to the field or
+ * property of that class or its own base classes ({@link Kind#MEMBER}; an instance member first, then a static one).
+ * Unknown names refer to nothing (the warning "Unknown class." comes from the annotators).
  */
 public final class AhkTypeNameReference extends PsiReferenceBase<PsiElement> {
 
@@ -130,8 +130,8 @@ public final class AhkTypeNameReference extends PsiReferenceBase<PsiElement> {
     }
 
     /**
-     * The class (an {@link AhkClass} or the help of a built-in class), or for a member the instance field
-     * ({@link AhkFieldTarget}) or property; {@code null} if unknown.
+     * The class (an {@link AhkClass} or the help of a built-in class), or for a member the field
+     * ({@link AhkFieldTarget}) or property, instance before static; {@code null} if unknown.
      */
     @Override
     public @Nullable PsiElement resolve() {
@@ -151,6 +151,7 @@ public final class AhkTypeNameReference extends PsiReferenceBase<PsiElement> {
             for (AhkTypeDeclarations.Level level : AhkTypeDeclarations.hierarchy(context, path)) {
                 if (level.own() == null) continue;
                 Object found = AhkTypeDeclarations.instanceMember(level.own(), member);
+                if (found == null) found = AhkTypeDeclarations.member(level.own(), member, true);   // static
                 if (found instanceof AhkDefinitions.Field field) return new AhkFieldTarget(field);
                 if (found instanceof PsiElement property) return property;
             }

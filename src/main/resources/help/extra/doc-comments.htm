@@ -5,12 +5,18 @@
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
 </head>
-<body>
+<body><script>site.init();</script>
 
 <h1>Doc comments</h1>
 
-<p>A <em>doc comment</em> describes your own function, method, class, property or field, like JavaDoc or JSDoc in other languages. It is a block comment that starts with <code>/**</code> and stands directly before the definition (pragma lines such as <a href="declare-member-type.htm">;@declare-member-type</a> may stand in between). The plugin shows it as quick documentation (<kbd>Ctrl</kbd>+<kbd>Q</kbd> or hovering with the mouse) wherever the name is used. For AutoHotkey it is an ordinary comment.</p>
+<p>A <em>doc comment</em> describes your own function, method, class, property or field, like JavaDoc or JSDoc in other
+languages. It is a block comment that starts with <code>/**</code> and stands directly before the definition (pragma
+lines such as <a href="declare-member-type.htm">;@declare-member-type</a> may stand in between). Before a <a
+href="declare-own-property.htm">;@declare-own-property</a> line it documents the member added at run time, and only
+that. The plugin shows it as quick documentation (<kbd>Ctrl</kbd>+<kbd>Q</kbd> or hovering with the mouse) wherever
+the name is used. For AutoHotkey it is an ordinary comment.</p>
 
 <pre>/**
  * Opens the box and counts the openings.
@@ -33,7 +39,7 @@ OpenBox(name, force := false) {
   <li>Only <code>/** ... */</code>. A plain block comment <code>/* ... */</code> and line comments are not doc comments.</li>
   <li>Between <code>*/</code> and the definition there may be spaces and one line break, but no empty line.</li>
   <li>Functions, methods (also fat-arrow definitions like <code>Twice(x) =&gt; x * 2</code>) and classes have doc comments. Properties and fields (<code>count := 0</code>, <code>static count := 0</code>) can be marked with <code>@deprecated</code>; the other tags and the popup are for functions, methods and classes. Hotkeys and labels have no doc comments.</li>
-  <li>The leading <code>*</code> of each line is removed. The text before the first tag is the description, written in <a href="https://commonmark.org/help/">Markdown</a>: <code>`code`</code>, <code>**bold**</code>, lists, code blocks.</li>
+  <li>The leading <code>*</code> of each line is removed. The text before the first tag is the description, written in <a href="https://commonmark.org/help/">Markdown</a>: <code>`code`</code>, <code>**bold**</code>, lists, code blocks. A line break inside a paragraph: <code>&lt;br&gt;</code> (also in the texts of tags). Two spaces or a backslash at the end of a line only keep the line as it is when <a href="formatting.htm">formatting</a>; the popup shows no line break there (and no backslash).</li>
 </ul>
 
 <h2 id="Tags">Tags</h2>
@@ -51,8 +57,8 @@ OpenBox(name, force := false) {
 <p>Typing <code>@</code> at the start of a line offers the tags; after <code>@param</code> the completion offers the parameters that are not described yet.</p>
 
 <h2 id="Popup">The popup</h2>
-<p>The quick documentation shows the signature (as in the parameter info, with the class: <code>Box.Open(name, [force := false])</code>), the description, a section per tag and the file. It works on the definition itself and on every use: <code>OpenBox()</code>, <code>obj.Open()</code>, <code>Box()</code>, <code>extends Box</code>. Like <a href="navigation.htm">Go to declaration</a>, it matches by name in the file and the files it includes. An own definition takes precedence over the built-in help of the same name. If several definitions match (for example a method <code>Open</code> in two classes), the popup lists them; click one to see its documentation. After the dot of a name with a <a href="types.htm">declared type</a> or of <code>this</code>, only the members of that class and its base classes count. <kbd>Ctrl</kbd>+hover shows the signature.</p>
-<p>For properties and fields the first line names the kind and the class (<code>field ToolGui.logWriter</code>, <code>static field Box.count</code>, <code>property Box.Item[index] (get, set)</code>); below it the declared type of an instance property or field (<a href="declare-member-type.htm">;@declare-member-type</a>, <a href="declare-type.htm#Members">;@declare-type Class.member</a>) and the doc comment, if there is one. <kbd>Ctrl</kbd>+hover shows <code>field ToolGui.logWriter : LogWriter</code>. A doc comment before <code>a := 0, b := 0</code> describes both fields.</p>
+<p>The quick documentation shows the signature (as in the parameter info, with the class: <code>Box.Open(name, [force := false])</code>), the description, a section per tag and the file. It works on the definition itself and on every use: <code>OpenBox()</code>, <code>obj.Open()</code>, <code>Box()</code>, <code>extends Box</code>. Like <a href="navigation.htm">Go to declaration</a>, it matches by name in the file and the files it includes. An own definition takes precedence over the built-in help of the same name. If several definitions match (for example a method <code>Open</code> in two classes), the popup lists them; click one to see its documentation. After the dot of a name with a <a href="types.htm">declared type</a> or of <code>this</code>, only the members of that class and its base classes count, and of those only the nearest class that has the member, as in AutoHotkey: for <code>m.Dump()</code> with <code>m</code> of type <code>Map</code> that is <code>Map.Dump</code>, even if there is an <code>Object.Dump</code> as well. <kbd>Ctrl</kbd>+hover shows the signature.</p>
+<p>For properties and fields the first line names the kind and the class (<code>field ToolGui.logWriter</code>, <code>static field Box.count</code>, <code>property Box.Item[index] (get, set)</code>); below it the declared type of the property or field (also a static one) (<a href="declare-member-type.htm">;@declare-member-type</a>, <a href="declare-type.htm#Members">;@declare-type Class.member</a>) and the doc comment, if there is one. <kbd>Ctrl</kbd>+hover shows <code>field ToolGui.logWriter : LogWriter</code>. A doc comment before <code>a := 0, b := 0</code> describes both fields.</p>
 <p>The doc comment also appears</p>
 <ul>
   <li>in the completion list: <kbd>Ctrl</kbd>+<kbd>Q</kbd> on a suggestion of an own function, method or class;</li>

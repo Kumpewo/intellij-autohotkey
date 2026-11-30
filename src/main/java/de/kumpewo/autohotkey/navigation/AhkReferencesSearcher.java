@@ -63,6 +63,7 @@ public class AhkReferencesSearcher extends QueryExecutorBase<PsiReference, Refer
     /** Is the element a definition this searcher handles? */
     public static boolean isDefinition(@Nullable PsiElement element) {
         return element instanceof AhkNamedElement || element instanceof AhkFieldTarget
+                || element instanceof AhkDeclaredPropertyTarget
                 || element instanceof AhkLocalVariable || element instanceof AhkModuleSymbol symbol
                 && symbol.kind() != AhkModuleSymbol.Kind.VARIABLE;
     }

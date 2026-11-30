@@ -1,0 +1,111 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<title>;@declare-own-property - Pragma | AutoHotkey v2 Plugin</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<link href="../styles/theme.css" rel="stylesheet" />
+<script src="../styles/content.js" id="content_js"></script>
+</head>
+<body><script>site.init();</script>
+
+<h1>;@declare-own-property</h1>
+
+<p>Declares a method or property that the script adds to a class at run time, for example with
+<code>DefineProp</code>. Completion, parameter info and help then know the member like one defined in the class. This
+is a <a href="pragmas.htm">pragma</a>: AutoHotkey treats it as an ordinary comment.</p>
+
+<pre class="Syntax">;@<span class="func">declare-own-property</span> <span class="optional">static</span> Class.Name<span class="optional">(Parameters)</span>
+;@<span class="func">declare-own-property</span> <span class="optional">static</span> Class.Name<span class="optional">[Parameters]</span> <span class="optional">as Type</span></pre>
+
+<h2 id="Parameters">Parameters</h2>
+<dl>
+
+  <dt>static</dt>
+  <dd>
+    <p>Declares a member of the class itself (<code>Error.DefineProp(...)</code>, used as <code>Error.Name</code>).
+    Without it, the member belongs to the instances (<code>Error.Prototype.DefineProp(...)</code>, used as
+    <code>err.Name</code>).</p>
+  </dd>
+
+  <dt>Class</dt>
+  <dd>
+    <p>A built-in class (<code>Error</code>, <code>Gui.Edit</code>) or an own class of the file or the files it
+    includes (also nested, <code>Outer.Inner</code>). The member also applies to the classes derived from it: a
+    method declared for <code>Error</code> is offered for <code>ValueError</code> and <code>OSError</code> too.</p>
+  </dd>
+
+  <dt>Name</dt>
+  <dd>
+    <p>The name of the member. With parentheses it is a method; the parameters are written as in a function
+    definition (<code>sep := " / "</code>, <code>&amp;out</code>, <code>args*</code>, <code>opt?</code>) and appear in
+    the parameter info. With square brackets it is a property with parameters (<code>Item[index]</code>), without
+    brackets a property or a value.</p>
+  </dd>
+
+  <dt>as Type</dt>
+  <dd>
+    <p>Only for properties: the class of the value, as with <a href="declare-type.htm#Members">;@declare-type
+    Class.member</a>. After <code>err.Details.</code> completion then offers the members of that class.</p>
+  </dd>
+
+</dl>
+
+<h2 id="Effect">Effect</h2>
+<p>The pragma is a definition without code. The plugin does not look at the <code>DefineProp</code> call or the
+function behind it, and it does not check whether the declaration is true.</p>
+<ul>
+  <li>Completion offers the member after the dot wherever the class is known, parameter info shows its
+  parameters.</li>
+  <li><kbd>Ctrl</kbd>+<kbd>B</kbd> on a use leads to the pragma, <kbd>Ctrl</kbd>+<kbd>Q</kbd> shows the signature and
+  the doc comment, <em>Find Usages</em> on a use lists the uses.</li>
+  <li>The declaration applies like a function definition: in its file and in every file that includes it. A library
+  that adds a method with <code>DefineProp</code> declares it once, every script that includes it profits.</li>
+</ul>
+
+<h2 id="Documentation">Documentation</h2>
+<p>A <a href="doc-comments.htm">doc comment</a> directly before the pragma documents the member, with the same tags
+as for a function (<code>@param</code>, <code>@returns</code>, <code>@see</code>, <code>@deprecated</code> ...).
+<code>/**</code> + <kbd>Enter</kbd> above the pragma adds one <code>@param</code> per parameter. The doc comment
+belongs to the pragma alone, also when a function follows directly below it. One pragma declares one member, so that
+the doc comment is unambiguous.</p>
+
+<h2 id="Remarks">Remarks</h2>
+<p>A declared member cannot be renamed: the name in the <code>DefineProp</code> call is a string, which would keep
+its old name. Rename the pragma, the string and the uses yourself.</p>
+<p>If the class already has a member of the same name (built-in like <code>Error.Message</code>, or own), the
+declaration takes precedence for the documentation; this is no mistake.</p>
+<p>The class names belong to their classes: <kbd>Ctrl</kbd>+<kbd>B</kbd> leads to them (for a built-in class to its
+help), renaming the class adjusts the pragma. Mistakes are marked in the comment: "Unknown class.", "'Class.name'
+expected.", "')' expected.", "Only one property per line." and "A method has no declared type.".</p>
+<p>The live template <code>dop</code> inserts <code>;@declare-own-property ClassName.myMethod()</code>.</p>
+
+<h2 id="Related">Related</h2>
+<p><a href="declare-type.htm">;@declare-type</a>, <a href="declare-member-type.htm">;@declare-member-type</a>,
+<a href="doc-comments.htm">Doc comments</a>, <a href="types.htm">Type declarations</a>,
+<a href="pragmas.htm">Pragmas</a></p>
+
+<h2 id="Examples">Examples</h2>
+<div class="ex" id="ExMethod">
+<p><a class="ex_number" href="#ExMethod"></a> Every error object gets a method <code>ToString</code>.</p>
+<pre>/**
+ * The error as one line of text.
+ * @param sep  text between the parts
+ * @returns {String}
+ */
+;@declare-own-property Error.ToString(sep := " / ")
+Error.Prototype.DefineProp("ToString", {call: Error_ToString})
+
+Error_ToString(err, sep := " / ") {
+    return Type(err) ": " err.Message sep err.What
+}
+
+try {
+    throw ValueError("Bad value")
+} catch Error as err {
+    MsgBox err.ToString()    <em>; completion and parameter info know ToString</em>
+}</pre>
+</div>
+
+</body>
+</html>

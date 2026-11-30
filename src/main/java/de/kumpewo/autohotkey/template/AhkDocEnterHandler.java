@@ -112,8 +112,9 @@ public class AhkDocEnterHandler extends EnterHandlerDelegateAdapter {
         if (definition instanceof AhkFunc func) {
             for (String name : AhkDocComment.parameterNames(func)) tags.append("\n").append(indent).append(" * @param ").append(name);
             if (returnsValue(func)) tags.append("\n").append(indent).append(" * @returns");
-        } else if (definition instanceof de.kumpewo.autohotkey.psi.AhkClassProperty property) {
-            for (String name : AhkDocComment.parameterNames(property)) {
+        } else if (definition instanceof de.kumpewo.autohotkey.psi.AhkClassProperty
+                   || definition instanceof de.kumpewo.autohotkey.navigation.AhkDeclaredPropertyTarget) {
+            for (String name : AhkDocComment.parameterNames(definition)) {
                 tags.append("\n").append(indent).append(" * @param ").append(name);
             }
         }
@@ -121,7 +122,10 @@ public class AhkDocEnterHandler extends EnterHandlerDelegateAdapter {
         editor.getCaretModel().moveToOffset(descriptionEnd);
     }
 
-    /** The function, method, class or property whose doc comment ends after {@code offset}. */
+    /**
+     * The function, method, class, property or member declared with {@code ;@declare-own-property} whose doc comment
+     * ends after {@code offset}.
+     */
     private static @Nullable PsiElement definitionAfter(PsiFile file, int offset) {
         PsiElement leaf = file.findElementAt(offset);
         while (leaf != null && !(leaf.getNode().getElementType() == AhkTypes.BLOCK_COMMENT && leaf.getText().endsWith("*/"))) {
